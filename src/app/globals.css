@@ -1,0 +1,153 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-inter);
+  --font-heading: var(--font-space-grotesk);
+  --font-display: var(--font-space-grotesk);
+  --color-brand-green: var(--brand-green);
+  --color-brand-blue: var(--brand-blue);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  /* DSC brand */
+  --brand-green: #6ccb4a;
+  --brand-blue: #1e6fe8;
+
+  --background: #f5f6f8;
+  --foreground: #0b0d12;
+  --card: rgb(255 255 255 / 0.7);
+  --card-foreground: #0b0d12;
+  --popover: rgb(255 255 255 / 0.85);
+  --popover-foreground: #0b0d12;
+  --primary: var(--brand-green);
+  --primary-foreground: #07080c;
+  --secondary: #e8eaee;
+  --secondary-foreground: #0b0d12;
+  --muted: #e8eaee;
+  --muted-foreground: #5b6170;
+  --accent: rgb(30 111 232 / 0.1);
+  --accent-foreground: var(--brand-blue);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: rgb(11 13 18 / 0.1);
+  --input: rgb(11 13 18 / 0.14);
+  --ring: var(--brand-blue);
+  --chart-1: var(--brand-green);
+  --chart-2: var(--brand-blue);
+  --chart-3: #f2b134;
+  --chart-4: #b06ce0;
+  --chart-5: #e5566b;
+  --radius: 0.75rem;
+  --sidebar: rgb(255 255 255 / 0.7);
+  --sidebar-foreground: #0b0d12;
+  --sidebar-primary: var(--brand-green);
+  --sidebar-primary-foreground: #07080c;
+  --sidebar-accent: rgb(30 111 232 / 0.1);
+  --sidebar-accent-foreground: var(--brand-blue);
+  --sidebar-border: rgb(11 13 18 / 0.1);
+  --sidebar-ring: var(--brand-blue);
+
+  /* frosted glass */
+  --glass-bg: rgb(255 255 255 / 0.55);
+  --glass-border: rgb(11 13 18 / 0.08);
+  --watermark-opacity: 0.05;
+}
+
+.dark {
+  --brand-blue: #5b9bff; /* lighter blue for contrast on dark */
+
+  --background: #07080c;
+  --foreground: #eef0f4;
+  --card: rgb(20 23 31 / 0.6);
+  --card-foreground: #eef0f4;
+  --popover: rgb(16 18 25 / 0.85);
+  --popover-foreground: #eef0f4;
+  --primary: var(--brand-green);
+  --primary-foreground: #07080c;
+  --secondary: #161922;
+  --secondary-foreground: #eef0f4;
+  --muted: #161922;
+  --muted-foreground: #9aa1b2;
+  --accent: rgb(91 155 255 / 0.14);
+  --accent-foreground: var(--brand-blue);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: rgb(255 255 255 / 0.08);
+  --input: rgb(255 255 255 / 0.12);
+  --ring: var(--brand-blue);
+  --sidebar: rgb(16 18 25 / 0.6);
+  --sidebar-foreground: #eef0f4;
+  --sidebar-primary: var(--brand-green);
+  --sidebar-primary-foreground: #07080c;
+  --sidebar-accent: rgb(91 155 255 / 0.14);
+  --sidebar-accent-foreground: var(--brand-blue);
+  --sidebar-border: rgb(255 255 255 / 0.08);
+  --sidebar-ring: var(--brand-blue);
+
+  --glass-bg: rgb(16 18 25 / 0.5);
+  --glass-border: rgb(255 255 255 / 0.08);
+  --watermark-opacity: 0.04;
+}
+
+/* Frosted-glass surface for navbar, panels, cards */
+@utility glass {
+  background-color: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+  h1, h2, h3, h4 {
+    @apply font-heading tracking-tight;
+  }
+}

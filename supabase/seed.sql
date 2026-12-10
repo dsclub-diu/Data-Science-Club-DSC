@@ -1,0 +1,10 @@
+-- Local development seed. Runs after migrations on `supabase db reset`
+-- (local only; `supabase db push` never runs this file).
+--
+-- Profiles are created by the on_auth_user_created trigger, so sign in once
+-- with Google locally, then promote yourself, e.g.:
+--
+--   update public.profiles set role = 'admin' where email = 'you@example.com';
+--
+-- Add reference data (positions, sample events, etc.) here as later
+-- migrations introduce those tables.
