@@ -24,6 +24,8 @@ export type Profile = {
   department: string | null;
   batch: string | null;
   phone: string | null;
+  /** Set when a membership application is approved (migration 006). */
+  member_since: string | null;
   is_super_admin: boolean;
   created_at: string;
   updated_at: string;

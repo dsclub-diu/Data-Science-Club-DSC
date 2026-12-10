@@ -32,7 +32,7 @@ src/lib/auth.ts         getSession (cached per request) + server guards
 src/lib/mailer.ts       sendMail()
 src/middleware.ts       session refresh + route gating
 src/components/         navbar, theme toggle, sign-in button, user menu, watermark, page-shell
-supabase/migrations/    SQL migrations (001 profiles, 002 permissions, 003 public committee, 004 events, 005 gallery)
+supabase/migrations/    SQL migrations (001 profiles, 002 permissions, 003 public committee, 004 events, 005 gallery, 006 membership)
 supabase/seed.sql       local-only seed (db reset); never runs on db push
 public/brand/           in-data-we-trust.png (fixed watermark behind every page)
 ```
@@ -52,6 +52,7 @@ Dark `#07080C`, light `#F5F6F8`, green `#6CCB4A` (primary), blue `#1E6FE8` (`#5B
 - Public committee listing: `public.current_committee()` (migration 003, security definer) returns current terms in active positions with **public fields only** (name, avatar, department, batch). Use it for public pages; never open `profiles` RLS or use the secret key for that. `/committee` reads it via `src/lib/committee.ts`.
 - Events (migration 004): public sees `published` + `cancelled`; drafts only with `events.manage`. Public pages also filter status explicitly, so managers never see drafts there. URL columns are constrained to `http(s)://`. Dates are always formatted in `Asia/Dhaka` (`src/lib/event-format.ts`), never the server's timezone.
 - Gallery (migration 005): `gallery_albums` (optional `event_id`) + `gallery_photos`, managed with `gallery.manage` (seeded to events.manage holders + Media & Press + Creative Designer). Photos are visible when their album is published. List/detail read the `gallery_album_cards` view (security invoker, so RLS applies; cover = first photo by `sort_order`). Uploads go to the public `gallery` Storage bucket (10 MB, jpeg/png/webp/avif; writes need `gallery.manage`). `next/image` optimises only our Storage URLs (`remotePatterns` from `NEXT_PUBLIC_SUPABASE_URL`, `canOptimizeImage()` in `src/lib/image-src.ts`); other URLs render `unoptimized`.
+- Membership (migration 006): `/join` signs people in, then shows the application form or its status. `membership_applications` (pending → approved | rejected, or pending → withdrawn by the applicant); at most one pending/approved per person. Reviewers need `members.approve` and can never review their own (RLS + trigger). Approval sets `profiles.member_since` (not client-writable). Applying needs no permission, like editing your own profile. Form validation lives in `src/lib/membership.ts` (shared by form and action); the DB re-checks. `/join?next=…` still bounces signed-in users straight to `next`.
 - Green **text** uses `text-brand-green-ink` (brand green fails contrast on the light background); `brand-green` is for fills, rings and the wordmark.
 
 ### App side
