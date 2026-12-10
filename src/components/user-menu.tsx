@@ -13,18 +13,20 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { hasRole, type Role } from "@/lib/permissions";
 
 export function UserMenu({
   name,
   email,
   avatarUrl,
-  role,
+  ecHref,
+  adminHref,
 }: {
   name: string;
   email: string;
   avatarUrl: string | null;
-  role: Role | null;
+  /** First EC/admin page the user can open, or null to hide the link. */
+  ecHref: string | null;
+  adminHref: string | null;
 }) {
   const initials = name
     .split(/\s+/)
@@ -55,14 +57,14 @@ export function UserMenu({
         <DropdownMenuItem asChild>
           <Link href="/profile"><User /> Profile</Link>
         </DropdownMenuItem>
-        {hasRole(role, "ec") && (
+        {ecHref && (
           <DropdownMenuItem asChild>
-            <Link href="/ec/approvals"><Users /> EC panel</Link>
+            <Link href={ecHref}><Users /> EC panel</Link>
           </DropdownMenuItem>
         )}
-        {hasRole(role, "admin") && (
+        {adminHref && (
           <DropdownMenuItem asChild>
-            <Link href="/admin/members"><ShieldCheck /> Admin</Link>
+            <Link href={adminHref}><ShieldCheck /> Admin</Link>
           </DropdownMenuItem>
         )}
         <DropdownMenuSeparator />

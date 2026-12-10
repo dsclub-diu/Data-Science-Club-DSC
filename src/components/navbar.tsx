@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getSession } from "@/lib/auth";
+import { visibleRoutes } from "@/lib/permissions";
 import { SignInButton } from "@/components/sign-in-button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "@/components/user-menu";
@@ -12,7 +13,7 @@ const LINKS = [
 ];
 
 export async function Navbar() {
-  const { user, profile } = await getSession();
+  const { user, profile, access } = await getSession();
 
   return (
     <header className="sticky top-0 z-50 px-3 pt-3">
@@ -40,7 +41,8 @@ export async function Navbar() {
               name={profile?.full_name ?? user.email ?? "Member"}
               email={user.email ?? ""}
               avatarUrl={profile?.avatar_url ?? null}
-              role={profile?.role ?? null}
+              ecHref={visibleRoutes(access, "ec")[0] ?? null}
+              adminHref={visibleRoutes(access, "admin")[0] ?? null}
             />
           ) : (
             <SignInButton size="sm" label="Sign in" />

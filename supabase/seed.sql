@@ -1,10 +1,17 @@
 -- Local development seed. Runs after migrations on `supabase db reset`
 -- (local only; `supabase db push` never runs this file).
 --
+-- Positions and default permissions are seeded by migration 002 so that
+-- production gets them too.
+--
 -- Profiles are created by the on_auth_user_created trigger, so sign in once
--- with Google locally, then promote yourself, e.g.:
+-- with Google locally, then make yourself a super admin:
 --
---   update public.profiles set role = 'admin' where email = 'you@example.com';
+--   update public.profiles set is_super_admin = true where email = 'you@example.com';
 --
--- Add reference data (positions, sample events, etc.) here as later
--- migrations introduce those tables.
+-- Or give someone a committee position:
+--
+--   insert into public.committee_terms (member_id, position_id, term_label)
+--   select p.id, pos.id, '2026-27'
+--   from public.profiles p, public.positions pos
+--   where p.email = 'someone@example.com' and pos.name = 'General Secretary';

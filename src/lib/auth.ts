@@ -1,7 +1,19 @@
 import "server-only";
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { hasRole, isRole, type Role } from "@/lib/permissions";
+import {
+  ADMIN_ROUTES,
+  EC_ROUTES,
+  NO_ACCESS,
+  can,
+  parseAccess,
+  satisfies,
+  type Access,
+  type GuardedRoute,
+  type Permission,
+  type Requirement,
+} from "@/lib/permissions";
 
 export type Profile = {
   id: string;
@@ -12,31 +24,67 @@ export type Profile = {
   department: string | null;
   batch: string | null;
   phone: string | null;
-  role: Role;
+  is_super_admin: boolean;
   created_at: string;
   updated_at: string;
 };
 
-/** Current user + their profile row, or nulls when signed out. */
-export async function getSession() {
+/**
+ * Current user, profile and permissions. Cached per request, so layouts,
+ * pages and the navbar can all call it without extra round trips.
+ */
+export const getSession = cache(async () => {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return { user: null, profile: null };
+  if (!user) return { user: null, profile: null, access: NO_ACCESS };
 
-  const { data } = await supabase.from("profiles").select("*").eq("id", user.id).single();
-  const profile = data && isRole(data.role) ? (data as Profile) : null;
-  return { user, profile };
+  const [{ data: profile }, { data: rawAccess }] = await Promise.all([
+    supabase.from("profiles").select("*").eq("id", user.id).single<Profile>(),
+    supabase.rpc("my_access"),
+  ]);
+  return { user, profile, access: parseAccess(rawAccess) };
+});
+
+type SignedIn = {
+  user: NonNullable<Awaited<ReturnType<typeof getSession>>["user"]>;
+  profile: Profile | null;
+  access: Access;
+};
+
+/** Server-side guard: signed in only. */
+export async function requireUser(): Promise<SignedIn> {
+  const session = await getSession();
+  if (!session.user) redirect("/join");
+  return session as SignedIn;
 }
 
 /**
- * Server-side guard for layouts/pages. Middleware also gates these routes,
- * but layouts re-check so protection never relies on middleware alone.
+ * Server-side guard for a requirement. Middleware checks the same rules,
+ * but pages re-check so protection never relies on middleware alone.
  */
-export async function requireRole(required: Role) {
+export async function requireAccess(req: Requirement): Promise<SignedIn> {
+  const session = await requireUser();
+  if (!satisfies(session.access, req)) redirect("/dashboard?denied=1");
+  return session;
+}
+
+export async function requirePermission(permission: Permission): Promise<SignedIn> {
+  return requireAccess({ any: [permission] });
+}
+
+/** Guard for a page listed in EC_ROUTES / ADMIN_ROUTES. */
+export async function requireRoute(route: GuardedRoute): Promise<SignedIn> {
+  const routes: Record<GuardedRoute, Requirement> = { ...EC_ROUTES, ...ADMIN_ROUTES };
+  return requireAccess(routes[route]);
+}
+
+/** For server actions: throws instead of redirecting. */
+export async function assertPermission(permission: Permission): Promise<SignedIn> {
   const session = await getSession();
-  if (!session.user) redirect("/join");
-  if (!hasRole(session.profile?.role, required)) redirect("/dashboard?denied=1");
-  return session as { user: NonNullable<typeof session.user>; profile: Profile };
+  if (!session.user || !can(session.access, permission)) {
+    throw new Error(`Forbidden: requires ${permission}`);
+  }
+  return session as SignedIn;
 }

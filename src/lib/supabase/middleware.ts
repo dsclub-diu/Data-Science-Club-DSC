@@ -1,10 +1,10 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { hasRole, isRole, requiredRoleFor } from "@/lib/permissions";
+import { parseAccess, requirementFor, satisfies } from "@/lib/permissions";
 
 /**
  * Refreshes the Supabase session cookie on every request and gates
- * protected routes by sign-in and role.
+ * protected routes by sign-in and permissions.
  */
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -35,7 +35,7 @@ export async function updateSession(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const { pathname, search } = request.nextUrl;
-  const required = requiredRoleFor(pathname);
+  const required = requirementFor(pathname);
   if (!required) return response;
 
   if (!user) {
@@ -45,14 +45,10 @@ export async function updateSession(request: NextRequest) {
     return redirectWithCookies(url, response);
   }
 
-  if (required !== "member") {
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .single();
-    const role = isRole(profile?.role) ? profile.role : null;
-    if (!hasRole(role, required)) {
+  const needsPermissions = Object.keys(required).length > 0;
+  if (needsPermissions) {
+    const { data } = await supabase.rpc("my_access");
+    if (!satisfies(parseAccess(data), required)) {
       const url = request.nextUrl.clone();
       url.pathname = "/dashboard";
       url.search = "?denied=1";

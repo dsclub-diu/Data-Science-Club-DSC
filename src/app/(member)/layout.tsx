@@ -1,6 +1,6 @@
-import { requireRole } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 
 export default async function MemberLayout({ children }: { children: React.ReactNode }) {
-  await requireRole("member");
+  await requireUser();
   return children;
 }
