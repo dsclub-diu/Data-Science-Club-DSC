@@ -68,9 +68,9 @@ export type HeroEngine = {
 };
 
 /** Scroll distance (in viewport heights) over which the story plays. */
-export const SCROLL_SPAN_VH = 1.4;
+export const SCROLL_SPAN_VH = 1.0;
 /** Further scroll (in viewport heights) over which the artwork settles into the watermark. */
-export const FADE_SPAN_VH = 1.0;
+export const FADE_SPAN_VH = 0.4;
 /** Story progress at which the crisp end artwork is fully shown (ef = 1). */
 const HANDOFF_AT = 0.99;
 
@@ -543,12 +543,10 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
   /** Scroll past the hero's top, in viewport heights. */
   const scrolledVh = () => -o.scrollRoot.getBoundingClientRect().top / innerHeight;
 
-  // Skip rendering while the hero is off-screen (the timeline keeps updating).
-  let onScreen = true;
-  const io = new IntersectionObserver(([e]) => {
-    onScreen = e.isIntersecting;
-  });
-  io.observe(o.scrollRoot);
+  // First scroll-driven frame: if the page was loaded already past the story
+  // (reload / back navigation mid-page), start in the settled state instead of
+  // replaying the dissolve over the content.
+  let firstFrame = true;
 
   const sm = (a: number, b: number, x: number) => {
     x = clamp01((x - a) / (b - a));
@@ -581,21 +579,23 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
     U.uShatter.value = clamp01((t - 4.4) / 2.8);
     U.uSweep.value = t > 2.6 && t < 4.6 ? THREE.MathUtils.lerp(-visW() / 2, visW() / 2, (t - 2.6) / 2) : -99;
     // the scroll story only starts once the brain has formed, so the logo and the end art never overlap
-    const sv = t < 6.5 ? 0 : scrolledVh();
+    const sv = t < 6.5 && !handedOff ? 0 : scrolledVh();
     let storyTarget = clamp01(sv / SCROLL_SPAN_VH);
     // The watermark only settles after the handoff, and the story holds its end state
     // until the watermark is back at full hero size: so the two never disagree.
     const wmTarget = handedOff ? clamp01((sv - SCROLL_SPAN_VH) / FADE_SPAN_VH) : 0;
     if (wmT > 0.001) storyTarget = 1;
-    if (onScreen) {
+    if (firstFrame && scrolledVh() >= SCROLL_SPAN_VH) {
+      split = 1;
+      wmT = clamp01((scrolledVh() - SCROLL_SPAN_VH) / FADE_SPAN_VH);
+    } else {
+      // Always eased (same exponential follow as before), even after a fast fling,
+      // so nothing ever snaps: the stage is fixed and visible until the handoff.
       split += (storyTarget - split) * k1;
       wmT += (wmTarget - wmT) * k1;
       if (Math.abs(wmTarget - wmT) < 1e-4) wmT = wmTarget;
-    } else {
-      // Off-screen (e.g. reloaded mid-page): jump straight to the scroll state.
-      split = storyTarget;
-      wmT = clamp01((sv - SCROLL_SPAN_VH) / FADE_SPAN_VH);
     }
+    firstFrame = false;
     handedOff = split >= HANDOFF_AT;
     if (!handedOff) wmT = 0;
     emitHandoff();
@@ -622,7 +622,7 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
       o.onUi(ui);
     }
     // Nothing to draw while hidden behind the watermark handoff or off-screen.
-    if (onScreen && !handedOff) composer.render();
+    if (!handedOff) composer.render();
   }
 
   // ---------- load, then start exactly where the loader is: the settled, sharp logo ----------
@@ -677,7 +677,6 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
       clearTimeout(rt);
       removeEventListener("resize", onResize);
       removeEventListener("pointermove", onPointer);
-      io.disconnect();
       geoA.dispose();
       geoB.dispose();
       matOpaque.dispose();
