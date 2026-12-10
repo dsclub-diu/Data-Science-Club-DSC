@@ -50,6 +50,7 @@ Dark `#07080C`, light `#F5F6F8`, green `#6CCB4A` (primary), blue `#1E6FE8` (`#5B
 - `audit_log` is append-only: a trigger blocks UPDATE/DELETE/TRUNCATE, even with the secret key. Privileged table changes are logged automatically. Server code logs other actions with `log_audit()` (secret key only).
 - Positions and default permissions are seeded **inside migration 002**, so production gets them.
 - Public committee listing: `public.current_committee()` (migration 003, security definer) returns current terms in active positions with **public fields only** (name, avatar, department, batch). Use it for public pages; never open `profiles` RLS or use the secret key for that. `/committee` reads it via `src/lib/committee.ts`.
+- Events (migration 004): public sees `published` + `cancelled`; drafts only with `events.manage`. Public pages also filter status explicitly, so managers never see drafts there. URL columns are constrained to `http(s)://`. Dates are always formatted in `Asia/Dhaka` (`src/lib/event-format.ts`), never the server's timezone.
 - Green **text** uses `text-brand-green-ink` (brand green fails contrast on the light background); `brand-green` is for fills, rings and the wordmark.
 
 ### App side

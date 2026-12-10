@@ -1,0 +1,37 @@
+/**
+ * Event date formatting. Always shown in Dhaka time: the club is at DIU,
+ * and server-rendered pages would otherwise use the server's timezone.
+ */
+export const EVENT_TZ = "Asia/Dhaka";
+
+const fmt = (opts: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat("en-GB", { timeZone: EVENT_TZ, ...opts });
+
+const dayKey = fmt({ year: "numeric", month: "2-digit", day: "2-digit" });
+const date = fmt({ weekday: "short", day: "numeric", month: "short", year: "numeric" });
+const time = fmt({ hour: "numeric", minute: "2-digit", hour12: true });
+const month = fmt({ month: "short" });
+const day = fmt({ day: "numeric" });
+
+/** "Fri, 12 Dec 2026 · 3:00 pm – 5:00 pm" (spans days: "… → Sat, 13 Dec 2026 · 1:00 pm") */
+export function formatEventRange(startsAt: string, endsAt: string) {
+  const s = new Date(startsAt),
+    e = new Date(endsAt);
+  if (dayKey.format(s) === dayKey.format(e)) {
+    return `${date.format(s)} · ${time.format(s)} – ${time.format(e)}`;
+  }
+  return `${date.format(s)} · ${time.format(s)} → ${date.format(e)} · ${time.format(e)}`;
+}
+
+/** Calendar-tile parts: { month: "Dec", day: "12" } */
+export function eventDateParts(startsAt: string) {
+  const s = new Date(startsAt);
+  return { month: month.format(s), day: day.format(s) };
+}
+
+export type EventTiming = "upcoming" | "live" | "past";
+export function eventTiming(startsAt: string, endsAt: string, now = new Date()): EventTiming {
+  if (now < new Date(startsAt)) return "upcoming";
+  if (now <= new Date(endsAt)) return "live";
+  return "past";
+}
