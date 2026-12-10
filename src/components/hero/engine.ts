@@ -7,6 +7,10 @@
  *   4.4–7.2   logo shatters and re-forms as the mural brain + circuit lines
  *   ≥6.5      page scroll (through the hero section) dissolves the brain and
  *             regroups the particles into "IN DATA we trust"; scrolling up reverses it
+ *   handoff   once the artwork is fully formed, the fixed site watermark (same image,
+ *             same size, same centre) takes over and the canvas hides; further scroll
+ *             shrinks/fades the watermark to its faint resting state. Scrolling back
+ *             reverses: watermark grows back to full, then the canvas resumes.
  *
  * Changes from the reference, all non-visual:
  *   - real page scroll drives the story (no wheel/touch/key "virtual" scroll)
@@ -38,7 +42,21 @@ export type HeroEngineOptions = {
   /** Scene is rendering the settled logo; the loader can fade out. */
   onStart: () => void;
   onUi: (state: HeroUiState) => void;
+  /**
+   * Called (on change) with the watermark handoff state. While `handedOff` the
+   * canvas is hidden and the site watermark shows the artwork; `t` is 0 at full
+   * hero size/opacity and 1 at the resting watermark state.
+   */
+  onHandoff: (state: HeroHandoffState) => void;
   onError: (err: unknown) => void;
+};
+
+export type HeroHandoffState = {
+  handedOff: boolean;
+  /** 0 = hero artwork (full opacity), 1 = resting watermark. */
+  t: number;
+  /** Like t but for size; stays 0 with reduced motion (fade only, no shrink). */
+  sizeT: number;
 };
 
 export type HeroEngine = {
@@ -51,6 +69,10 @@ export type HeroEngine = {
 
 /** Scroll distance (in viewport heights) over which the story plays. */
 export const SCROLL_SPAN_VH = 1.4;
+/** Further scroll (in viewport heights) over which the artwork settles into the watermark. */
+export const FADE_SPAN_VH = 1.0;
+/** Story progress at which the crisp end artwork is fully shown (ef = 1). */
+const HANDOFF_AT = 0.99;
 
 type Sampled = { w: number; h: number; n: number; px: Float32Array; order: Uint32Array };
 type BrainPoint = { p: number[]; c: number[]; h: number; side: number };
@@ -67,6 +89,11 @@ type Attrs = {
 export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
   THREE.ColorManagement.enabled = false;
   const { canvas, mobile } = o;
+  // Size to the canvas host, not window.inner*: innerWidth includes the scrollbar,
+  // and the end artwork must line up exactly with the fixed watermark.
+  const host = canvas.parentElement;
+  const vw = () => host?.clientWidth || innerWidth;
+  const vh = () => host?.clientHeight || innerHeight;
   const reduce = o.reduceMotion;
   let disposed = false;
   let dark = o.dark;
@@ -74,13 +101,13 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 1.75));
-  renderer.setSize(innerWidth, innerHeight, false);
+  renderer.setSize(vw(), vh(), false);
   renderer.setClearColor(0x07080c, 1);
 
   const scene = new THREE.Scene();
   const FOV = 40,
     CAMZ = 6,
-    camera = new THREE.PerspectiveCamera(FOV, innerWidth / innerHeight, 0.1, 100);
+    camera = new THREE.PerspectiveCamera(FOV, vw() / vh(), 0.1, 100);
   camera.position.set(0, 0, CAMZ);
   const visH = (d = CAMZ) => 2 * d * Math.tan(THREE.MathUtils.degToRad(FOV / 2));
   const visW = (d = CAMZ) => visH(d) * camera.aspect;
@@ -353,7 +380,7 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
   // ---------- post: bloom ----------
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), mobile ? 0.3 : 0.38, 0.4, 0.88);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(vw(), vh()), mobile ? 0.3 : 0.38, 0.4, 0.88);
   composer.addPass(bloom);
   const clampPass = new ShaderPass({
     uniforms: { tDiffuse: { value: null } },
@@ -472,25 +499,25 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
   }
 
   function resize() {
-    camera.aspect = innerWidth / innerHeight;
+    camera.aspect = vw() / vh();
     camera.updateProjectionMatrix();
-    renderer.setSize(innerWidth, innerHeight, false);
-    composer.setSize(innerWidth, innerHeight);
+    renderer.setSize(vw(), vh(), false);
+    composer.setSize(vw(), vh());
     U.uScale.value = uScale();
     U.uVisW.value = visW();
-    U.uPx.value = (innerHeight * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)));
+    U.uPx.value = (vh() * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)));
   }
-  let lastW = innerWidth,
-    lastH = innerHeight,
+  let lastW = vw(),
+    lastH = vh(),
     rt: ReturnType<typeof setTimeout> | undefined;
   let built = false;
   const onResize = () => {
     resize();
     clearTimeout(rt);
     rt = setTimeout(() => {
-      if (built && (Math.abs(innerWidth - lastW) > 80 || Math.abs(innerHeight - lastH) > 200)) {
-        lastW = innerWidth;
-        lastH = innerHeight;
+      if (built && (Math.abs(vw() - lastW) > 80 || Math.abs(vh() - lastH) > 200)) {
+        lastW = vw();
+        lastH = vh();
         build();
       }
     }, 300);
@@ -503,7 +530,9 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
     my = 0,
     smx = 0,
     smy = 0,
-    split = 0;
+    split = 0,
+    wmT = 0, // watermark settle progress (0 = hero artwork, 1 = resting watermark)
+    handedOff = false;
   const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
   const onPointer = (e: PointerEvent) => {
     mx = (e.clientX / innerWidth) * 2 - 1;
@@ -511,11 +540,10 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
   };
   addEventListener("pointermove", onPointer, { passive: true });
 
-  /** 0 at the top of the hero section, 1 after SCROLL_SPAN_VH viewports of scrolling. */
-  const scrollProgress = () =>
-    clamp01(-o.scrollRoot.getBoundingClientRect().top / (innerHeight * SCROLL_SPAN_VH));
+  /** Scroll past the hero's top, in viewport heights. */
+  const scrolledVh = () => -o.scrollRoot.getBoundingClientRect().top / innerHeight;
 
-  // Skip rendering while the hero is off-screen.
+  // Skip rendering while the hero is off-screen (the timeline keeps updating).
   let onScreen = true;
   const io = new IntersectionObserver(([e]) => {
     onScreen = e.isIntersecting;
@@ -531,11 +559,19 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
   let lastNow = performance.now();
   let raf = 0;
   let ui: HeroUiState = { ready: false, hint: false };
+  let sent: HeroHandoffState = { handedOff: false, t: -1, sizeT: -1 };
+  function emitHandoff() {
+    const t = Math.round(wmT * 1e4) / 1e4,
+      sizeT = reduce ? 0 : t;
+    if (handedOff === sent.handedOff && t === sent.t && sizeT === sent.sizeT) return;
+    sent = { handedOff, t, sizeT };
+    canvas.style.visibility = handedOff ? "hidden" : "visible";
+    o.onHandoff(sent);
+  }
   function frame(now: number) {
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.25, (now - lastNow) / 1000);
     lastNow = now;
-    if (!onScreen) return;
     const k1 = 1 - Math.exp(-dt * 4.5),
       k2 = 1 - Math.exp(-dt * 2.5);
     const T = now / 1000,
@@ -545,8 +581,24 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
     U.uShatter.value = clamp01((t - 4.4) / 2.8);
     U.uSweep.value = t > 2.6 && t < 4.6 ? THREE.MathUtils.lerp(-visW() / 2, visW() / 2, (t - 2.6) / 2) : -99;
     // the scroll story only starts once the brain has formed, so the logo and the end art never overlap
-    const target = t < 6.5 ? 0 : scrollProgress();
-    split += (target - split) * k1;
+    const sv = t < 6.5 ? 0 : scrolledVh();
+    let storyTarget = clamp01(sv / SCROLL_SPAN_VH);
+    // The watermark only settles after the handoff, and the story holds its end state
+    // until the watermark is back at full hero size: so the two never disagree.
+    const wmTarget = handedOff ? clamp01((sv - SCROLL_SPAN_VH) / FADE_SPAN_VH) : 0;
+    if (wmT > 0.001) storyTarget = 1;
+    if (onScreen) {
+      split += (storyTarget - split) * k1;
+      wmT += (wmTarget - wmT) * k1;
+      if (Math.abs(wmTarget - wmT) < 1e-4) wmT = wmTarget;
+    } else {
+      // Off-screen (e.g. reloaded mid-page): jump straight to the scroll state.
+      split = storyTarget;
+      wmT = clamp01((sv - SCROLL_SPAN_VH) / FADE_SPAN_VH);
+    }
+    handedOff = split >= HANDOFF_AT;
+    if (!handedOff) wmT = 0;
+    emitHandoff();
     smx += (mx - smx) * k2;
     smy += (my - smy) * k2;
     const mo = reduce ? 0 : 1;
@@ -563,13 +615,14 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
     eu.set((0.04 + smy * 0.12) * mo, (Math.sin(T * 0.22) * 0.22 + smx * 0.3) * mo, 0);
     rot.makeRotationFromEuler(eu);
     U.uRot.value.setFromMatrix4(rot);
-    const ready = t > 6.8,
+    const ready = t > 6.8 && !handedOff,
       hint = ready && split < 0.05;
     if (ready !== ui.ready || hint !== ui.hint) {
       ui = { ready, hint };
       o.onUi(ui);
     }
-    composer.render();
+    // Nothing to draw while hidden behind the watermark handoff or off-screen.
+    if (onScreen && !handedOff) composer.render();
   }
 
   // ---------- load, then start exactly where the loader is: the settled, sharp logo ----------
@@ -613,6 +666,8 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
     },
     replay() {
       split = 0;
+      wmT = 0;
+      handedOff = false;
       t0 = performance.now();
     },
     endScrollOffset: () => innerHeight * SCROLL_SPAN_VH,

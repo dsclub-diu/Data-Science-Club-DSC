@@ -94,7 +94,7 @@
   /* frosted glass */
   --glass-bg: rgb(255 255 255 / 0.55);
   --glass-border: rgb(11 13 18 / 0.08);
-  --watermark-opacity: 0.05;
+  --watermark-opacity: 0.08;
 }
 
 .dark {
@@ -130,7 +130,7 @@
 
   --glass-bg: rgb(16 18 25 / 0.5);
   --glass-border: rgb(255 255 255 / 0.08);
-  --watermark-opacity: 0.04;
+  --watermark-opacity: 0.1;
 }
 
 /* Frosted-glass surface for navbar, panels, cards */
@@ -169,4 +169,15 @@
 .hero-drop { animation: hero-drop 1.8s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .hero-breathe, .hero-drop { animation: none; }
+}
+
+/* Site watermark (src/components/watermark.tsx). Its container is the viewport
+   (container-type: size), so cqw/cqh match the hero canvas exactly.
+   Hero size = the WebGL end artwork: min(82% width, 62% height x 1128/484 aspect).
+   Resting size = min(70% width, 720px). */
+.wm-art {
+  --wm-hero-w: min(82cqw, 144.496cqh);
+  --wm-rest-w: min(70cqw, 720px);
+  width: calc(var(--wm-hero-w) * (1 - var(--wm-size-t, var(--wm-t, 1))) + var(--wm-rest-w) * var(--wm-size-t, var(--wm-t, 1)));
+  opacity: calc(var(--wm-on, 1) * (1 - (1 - var(--watermark-opacity)) * var(--wm-t, 1)));
 }

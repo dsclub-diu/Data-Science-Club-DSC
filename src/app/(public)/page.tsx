@@ -14,7 +14,7 @@ export default function HomePage() {
     <>
       <Hero />
       <main className="mx-auto w-full max-w-6xl px-4">
-        <section className="py-20 md:py-28">
+        <section className="glass my-16 rounded-2xl p-8 md:my-24 md:p-12">
           <p className="font-heading text-sm font-medium tracking-widest text-brand-blue uppercase">
             Daffodil International University
           </p>

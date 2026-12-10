@@ -22,9 +22,11 @@ type LoaderPhase = "loading" | "fading" | "gone";
 
 /**
  * Cinematic 3D hero (ported from reference/hero.html).
- * The section is 280vh tall with a sticky full-viewport stage, so the real
- * page scroll drives the brain -> "IN DATA we trust" transition, then the
- * page continues normally.
+ * The section is 260vh tall with a sticky full-viewport stage, so the real
+ * page scroll drives the brain -> "IN DATA we trust" transition (1.4 viewports).
+ * Once formed, the fixed site watermark takes over the artwork in place (the
+ * stage turns transparent) and settles into the faint watermark over the next
+ * viewport of scrolling, while the following content scrolls up over it.
  */
 export function Hero() {
   const sectionRef = useRef<HTMLElement>(null);
@@ -49,9 +51,9 @@ export function Hero() {
       ref={sectionRef}
       aria-label="Data Science Club"
       // Pull up under the sticky navbar (pt-3 + h-14) so the stage is full-bleed.
-      className="relative -mt-[4.25rem] h-[280vh] [--ink:#0B0D12] [--void:#F5F6F8] dark:[--ink:#FFFFFF] dark:[--void:#07080C]"
+      className="group/hero relative -mt-[4.25rem] h-[260vh] [--ink:#0B0D12] [--void:#F5F6F8] dark:[--ink:#FFFFFF] dark:[--void:#07080C]"
     >
-      <div className="sticky top-0 h-dvh w-full overflow-hidden bg-[var(--void)]">
+      <div className="sticky top-0 h-dvh w-full overflow-hidden bg-[var(--void)] group-data-[handoff=true]/hero:bg-transparent">
         {failed ? (
           <div className="font-heading grid size-full place-items-center p-6 text-center text-[clamp(40px,8vw,96px)] leading-none font-bold text-[var(--ink)]">
             DATA SCIENCE CLUB

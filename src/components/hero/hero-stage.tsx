@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { resetWatermark, setWatermark } from "@/lib/watermark";
 import { createHeroEngine, type HeroEngine, type HeroUiState } from "./engine";
 
 export type HeroStageProps = {
@@ -90,9 +91,16 @@ export default function HeroStage({
         onProgress: (p) => active && cb.current.onProgress(p),
         onStart: () => active && cb.current.onStart(),
         onUi: (s) => active && setUi(s),
+        // Direct DOM writes (every frame while scrolling), no React state.
+        onHandoff: ({ handedOff, t, sizeT }) => {
+          if (!active) return;
+          section.dataset.handoff = String(handedOff);
+          setWatermark({ on: handedOff, t, sizeT });
+        },
         onError: (err) => {
           if (!active) return;
           console.error("[hero]", err);
+          resetWatermark();
           cb.current.onFail();
         },
       });
@@ -104,6 +112,7 @@ export default function HeroStage({
     } catch (err) {
       removeCanvases();
       if (!webglAvailable()) {
+        resetWatermark();
         console.warn("[hero] WebGL unavailable; showing fallback", err);
         cb.current.onFail();
         return;
@@ -114,6 +123,7 @@ export default function HeroStage({
         engine = start();
       } catch (err2) {
         removeCanvases();
+        resetWatermark();
         console.error("[hero] renderer init failed again", err2);
         cb.current.onFail();
         return;
@@ -126,6 +136,8 @@ export default function HeroStage({
       engine?.dispose();
       if (engineRef.current === engine) engineRef.current = null;
       removeCanvases();
+      delete section.dataset.handoff;
+      resetWatermark(); // other pages get the default resting watermark
     };
   }, [sectionRef, reduceMotion, loaderStart]);
 
