@@ -49,6 +49,8 @@ Dark `#07080C`, light `#F5F6F8`, green `#6CCB4A` (primary), blue `#1E6FE8` (`#5B
 - Anti-escalation (RLS): `committee.manage` holders can't write their own terms. Tier 1–2 terms, tier 1–2 positions and `position_permissions` are super-admin only.
 - `audit_log` is append-only: a trigger blocks UPDATE/DELETE/TRUNCATE, even with the secret key. Privileged table changes are logged automatically. Server code logs other actions with `log_audit()` (secret key only).
 - Positions and default permissions are seeded **inside migration 002**, so production gets them.
+- Public committee listing: `public.current_committee()` (migration 003, security definer) returns current terms in active positions with **public fields only** (name, avatar, department, batch). Use it for public pages; never open `profiles` RLS or use the secret key for that. `/committee` reads it via `src/lib/committee.ts`.
+- Green **text** uses `text-brand-green-ink` (brand green fails contrast on the light background); `brand-green` is for fills, rings and the wordmark.
 
 ### App side
 - Route rules live in `EC_ROUTES` / `ADMIN_ROUTES` in `src/lib/permissions.ts`. To enter `/ec` or `/admin` you need access to at least one page in it; `/admin/settings` is super admin only.
