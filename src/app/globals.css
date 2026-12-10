@@ -151,3 +151,18 @@
     @apply font-heading tracking-tight;
   }
 }
+/* Hero (src/components/hero) */
+@keyframes hero-breathe {
+  50% { opacity: 0.82; }
+}
+@keyframes hero-drop {
+  0% { transform: scaleY(0); transform-origin: top; }
+  50% { transform: scaleY(1); transform-origin: top; }
+  51% { transform-origin: bottom; }
+  100% { transform: scaleY(0); transform-origin: bottom; }
+}
+.hero-breathe { animation: hero-breathe 1.6s ease-in-out infinite; }
+.hero-drop { animation: hero-drop 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .hero-breathe, .hero-drop { animation: none; }
+}
