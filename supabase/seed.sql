@@ -31,3 +31,20 @@ insert into public.events (slug, title, summary, description, starts_at, ends_at
    now() + interval '20 days', now() + interval '20 days 2 hours', null, null, null, 'draft'),
   ('orientation-2026', 'DSC Orientation 2026', 'Welcome session for new members.', null,
    now() - interval '40 days', now() - interval '40 days' + interval '2 hours', 'DIU Auditorium', null, null, 'published');
+
+-- Sample gallery albums. Placeholder images from picsum.photos (local dev only;
+-- real photos go in the "gallery" Storage bucket).
+insert into public.gallery_albums (slug, title, description, event_id, taken_on, status) values
+  ('orientation-2026', 'DSC Orientation 2026', 'Welcoming the new members to the club.',
+   (select id from public.events where slug = 'orientation-2026'), (now() - interval '40 days')::date, 'published'),
+  ('campus-hackathon-2026', 'Campus Hackathon 2026', '24 hours, 30 teams, a lot of coffee.', null, '2026-09-20', 'published'),
+  ('unsorted-draft', 'Unsorted uploads', null, null, null, 'draft');
+
+insert into public.gallery_photos (album_id, image_url, width, height, alt, caption, sort_order)
+select a.id, format('https://picsum.photos/seed/dsc-%s-%s/%s/%s', a.slug, p.n, p.w, p.h), p.w, p.h,
+       format('%s, photo %s', a.title, p.n), p.caption, p.n
+from public.gallery_albums a
+cross join (values
+  (1, 1200, 800, 'Opening talk'), (2, 800, 1200, null), (3, 1200, 900, 'Team introductions'),
+  (4, 1200, 800, null), (5, 900, 1200, null), (6, 1200, 675, 'Group photo')
+) as p(n, w, h, caption);

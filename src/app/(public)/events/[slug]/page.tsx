@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, CalendarDays, ExternalLink, MapPin, Video } from "lucide-react";
+import { ArrowLeft, CalendarDays, ExternalLink, Images, MapPin, Video } from "lucide-react";
 import { EventStatusBadge } from "@/components/event-card";
 import { Button } from "@/components/ui/button";
 import { eventTiming, formatEventRange } from "@/lib/event-format";
 import { getEventBySlug } from "@/lib/events";
+import { getAlbumsForEvent } from "@/lib/gallery";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -20,6 +21,7 @@ export default async function EventPage({ params }: Props) {
   const event = await getEventBySlug((await params).slug);
   if (!event) notFound();
 
+  const albums = await getAlbumsForEvent(event.id);
   const now = new Date();
   const timing = eventTiming(event.starts_at, event.ends_at, now);
   const cancelled = event.status === "cancelled";
@@ -85,6 +87,18 @@ export default async function EventPage({ params }: Props) {
           {event.summary && <p className="mt-6 text-lg">{event.summary}</p>}
           {event.description && (
             <div className="mt-4 whitespace-pre-line text-muted-foreground">{event.description}</div>
+          )}
+
+          {albums.length > 0 && (
+            <div className="mt-6 flex flex-wrap gap-3 border-t pt-6">
+              {albums.map((a) => (
+                <Button key={a.slug} asChild variant="outline">
+                  <Link href={`/gallery/${a.slug}`}>
+                    <Images aria-hidden /> {albums.length === 1 ? "See photos" : a.title} ({a.photo_count})
+                  </Link>
+                </Button>
+              ))}
+            </div>
           )}
         </div>
       </article>

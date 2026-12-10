@@ -22,6 +22,7 @@ export const PERMISSIONS = [
   "groups.create",
   "groups.manage",
   "events.manage",
+  "gallery.manage",
   "audit.view",
 ] as const;
 
@@ -91,7 +92,7 @@ export const ADMIN_ROUTES = {
   "/admin/members": { any: ["members.view", "members.edit", "members.export"] },
   "/admin/positions": { any: ["positions.manage"] },
   "/admin/committee": { any: ["committee.manage"] },
-  "/admin/content": { any: ["events.manage", "announcements.moderate", "resources.moderate"] },
+  "/admin/content": { any: ["events.manage", "gallery.manage", "announcements.moderate", "resources.moderate"] },
   "/admin/audit": { any: ["audit.view"] },
   "/admin/settings": { superAdmin: true },
 } as const satisfies Record<string, Requirement>;

@@ -23,6 +23,13 @@ export function formatEventRange(startsAt: string, endsAt: string) {
   return `${date.format(s)} · ${time.format(s)} → ${date.format(e)} · ${time.format(e)}`;
 }
 
+const calendarDate = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+
+/** A date-only value ("2026-11-01") as "1 Nov 2026". No timezone shift: it is a calendar date, not an instant. */
+export function formatCalendarDate(isoDate: string) {
+  return calendarDate.format(new Date(`${isoDate}T00:00:00Z`));
+}
+
 /** Calendar-tile parts: { month: "Dec", day: "12" } */
 export function eventDateParts(startsAt: string) {
   const s = new Date(startsAt);
