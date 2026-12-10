@@ -19,7 +19,7 @@ export default function HomePage() {
             Daffodil International University
           </p>
           <h1 className="mt-3 max-w-3xl text-5xl font-bold md:text-6xl">
-            Data Science Club. <span className="text-brand-green">In data we trust.</span>
+            Data Science Club. <span className="text-brand-green-ink">In data we trust.</span>
           </h1>
           <p className="mt-5 max-w-xl text-lg text-muted-foreground">
             Learn, build and compete with DIU&apos;s data science community.
