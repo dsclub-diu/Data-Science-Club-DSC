@@ -25,6 +25,7 @@ import { FRAGMENT_SHADER, VERTEX_SHADER } from "./shaders";
 export type HeroUiState = { ready: boolean; hint: boolean };
 
 export type HeroEngineOptions = {
+  /** A fresh canvas owned by this engine instance (never reused across mounts). */
   canvas: HTMLCanvasElement;
   /** The tall hero section; its scroll position drives the dissolve. */
   scrollRoot: HTMLElement;
@@ -62,7 +63,7 @@ type Attrs = {
   col: Float32Array;
 };
 
-/** Throws if WebGL is unavailable (caller shows the text fallback). */
+/** Throws if the renderer can't be created (e.g. no WebGL context for this canvas). */
 export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
   THREE.ColorManagement.enabled = false;
   const { canvas, mobile } = o;
@@ -634,8 +635,9 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
       bloom.dispose();
       clampPass.dispose();
       composer.dispose();
+      // No forceContextLoss(): the canvas is discarded with this instance and the
+      // browser reclaims the context; forcing loss only produced "Context Lost" noise.
       renderer.dispose();
-      renderer.forceContextLoss();
     },
   };
 }

@@ -14,6 +14,30 @@ export type HeroStageProps = {
   onFail: () => void;
 };
 
+const CANVAS_LABEL =
+  "Particles assemble into the Data Science Club logo, then form the colourful mosaic brain from the club mural";
+
+/** A brand-new canvas per engine: a canvas whose context was disposed can't be reused. */
+function freshCanvas() {
+  const c = document.createElement("canvas");
+  c.className = "absolute inset-0 block size-full";
+  c.setAttribute("role", "img");
+  c.setAttribute("aria-label", CANVAS_LABEL);
+  return c;
+}
+
+/** True if this browser can create a WebGL context at all (probe on a throwaway canvas). */
+function webglAvailable() {
+  try {
+    const c = document.createElement("canvas");
+    const gl = (c.getContext("webgl2") ?? c.getContext("webgl")) as WebGLRenderingContext | null;
+    gl?.getExtension("WEBGL_lose_context")?.loseContext(); // release the probe's context right away
+    return !!gl;
+  } catch {
+    return false;
+  }
+}
+
 const control =
   "font-heading min-h-11 cursor-pointer rounded-full text-sm font-medium text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-[var(--ink)]";
 
@@ -27,7 +51,7 @@ export default function HeroStage({
   onStart,
   onFail,
 }: HeroStageProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<HeroEngine | null>(null);
   const [ui, setUi] = useState<HeroUiState>({ ready: false, hint: false });
 
@@ -38,36 +62,70 @@ export default function HeroStage({
   darkRef.current = dark;
 
   useEffect(() => {
-    const canvas = canvasRef.current,
+    const container = containerRef.current,
       section = sectionRef.current;
-    if (!canvas || !section) return;
+    if (!container || !section) return;
+
+    // Guard against double init: tear down anything a previous run left behind.
+    engineRef.current?.dispose();
+    engineRef.current = null;
+    container.replaceChildren();
+
     const mobile = Math.min(innerWidth, innerHeight) < 700 || /Mobi|Android/i.test(navigator.userAgent);
-    let engine: HeroEngine;
-    try {
-      engine = createHeroEngine({
+    let active = true;
+    const canvases: HTMLCanvasElement[] = []; // every canvas this run created
+    const removeCanvases = () => canvases.forEach((c) => c.remove());
+
+    const start = (): HeroEngine => {
+      const canvas = freshCanvas();
+      canvases.push(canvas);
+      container.appendChild(canvas);
+      return createHeroEngine({
         canvas,
         scrollRoot: section,
         dark: darkRef.current,
         reduceMotion,
         mobile,
         loaderStart,
-        onProgress: (p) => cb.current.onProgress(p),
-        onStart: () => cb.current.onStart(),
-        onUi: setUi,
+        onProgress: (p) => active && cb.current.onProgress(p),
+        onStart: () => active && cb.current.onStart(),
+        onUi: (s) => active && setUi(s),
         onError: (err) => {
+          if (!active) return;
           console.error("[hero]", err);
           cb.current.onFail();
         },
       });
+    };
+
+    let engine: HeroEngine | null = null;
+    try {
+      engine = start();
     } catch (err) {
-      console.error("[hero] WebGL unavailable", err);
-      cb.current.onFail();
-      return;
+      removeCanvases();
+      if (!webglAvailable()) {
+        console.warn("[hero] WebGL unavailable; showing fallback", err);
+        cb.current.onFail();
+        return;
+      }
+      // WebGL works in this browser, so this was a one-off: retry once on another fresh canvas.
+      console.error("[hero] renderer init failed; retrying", err);
+      try {
+        engine = start();
+      } catch (err2) {
+        removeCanvases();
+        console.error("[hero] renderer init failed again", err2);
+        cb.current.onFail();
+        return;
+      }
     }
+
     engineRef.current = engine;
     return () => {
-      engine.dispose();
-      engineRef.current = null;
+      active = false;
+      engine?.dispose();
+      if (engineRef.current === engine) engineRef.current = null;
+      removeCanvases();
     };
   }, [sectionRef, reduceMotion, loaderStart]);
 
@@ -91,11 +149,8 @@ export default function HeroStage({
 
   return (
     <>
-      <canvas
-        ref={canvasRef}
-        className="absolute inset-0 block size-full"
-        aria-label="Particles assemble into the Data Science Club logo, then form the colourful mosaic brain from the club mural"
-      />
+      {/* The engine appends its own fresh <canvas> here on every mount. */}
+      <div ref={containerRef} className="absolute inset-0" />
       <button
         type="button"
         onClick={scrollToEnd}
