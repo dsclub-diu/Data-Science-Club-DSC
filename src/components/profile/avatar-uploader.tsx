@@ -7,8 +7,7 @@ import { toast } from "sonner";
 import { setAvatar } from "@/app/(dashboard)/dashboard/profile/actions";
 import { PersonAvatar } from "@/components/person-avatar";
 import { Button } from "@/components/ui/button";
-import { AVATAR_MAX_PX } from "@/lib/profile";
-import { createClient } from "@/lib/supabase/client";
+import { AVATAR_MAX_PX } from "@/lib/profile-data";
 
 /** Downscale to fit AVATAR_MAX_PX (centre-cropped square) and encode as JPEG (the ID-card renderer can't read WebP). */
 async function resize(file: File): Promise<Blob> {
@@ -23,7 +22,8 @@ async function resize(file: File): Promise<Blob> {
   return new Promise<Blob>((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error("encode failed"))), "image/jpeg", 0.88));
 }
 
-export function AvatarUploader({ userId, name, url }: { userId: string; name: string | null; url: string | null }) {
+/** Committee members only (the page decides; set_profile_photo and storage RLS enforce it). */
+export function AvatarUploader({ userId, name, url, custom }: { userId: string; name: string | null; url: string | null; custom: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -37,6 +37,7 @@ export function AvatarUploader({ userId, name, url }: { userId: string; name: st
     try {
       const blob = await resize(file);
       const path = `${userId}/${Date.now()}.jpg`;
+      const { createClient } = await import("@/lib/supabase/client"); // loaded on first upload
       const supabase = createClient();
       const { error } = await supabase.storage.from("avatars").upload(path, blob, { contentType: blob.type, cacheControl: "31536000", upsert: false });
       if (error) throw new Error(error.message);
@@ -60,20 +61,20 @@ export function AvatarUploader({ userId, name, url }: { userId: string; name: st
         <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" id="avatar-file" onChange={(e) => onFile(e.target.files?.[0])} />
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" disabled={busy} onClick={() => input.current?.click()}>
-            <Camera aria-hidden /> {busy ? "Uploading…" : url ? "Change photo" : "Upload photo"}
+            <Camera aria-hidden /> {busy ? "Uploading…" : custom ? "Change photo" : "Upload photo"}
           </Button>
-          {url && (
+          {custom && (
             <Button type="button" variant="ghost" disabled={busy} onClick={async () => {
               setBusy(true);
               const r = await setAvatar(null);
               setBusy(false);
               if (r.ok) { toast.success(r.message ?? "Removed"); start(() => router.refresh()); } else toast.error(r.message);
             }}>
-              <Trash2 aria-hidden /> Remove
+              <Trash2 aria-hidden /> Use my Google photo
             </Button>
           )}
         </div>
-        <p className="text-xs text-muted-foreground">Square crop, resized to {AVATAR_MAX_PX}px. Used on your ID card and the committee page.</p>
+        <p className="text-xs text-muted-foreground">Square crop, resized to {AVATAR_MAX_PX}px. As a committee member your photo is shown on the committee page, your ID card and club emails.</p>
       </div>
     </div>
   );

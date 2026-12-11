@@ -1,9 +1,32 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { safeNextPath } from "@/lib/permissions";
+import { siteUrl } from "@/lib/site-url";
 import { createClient } from "@/lib/supabase/server";
 import { LAST_ACTIVE_COOKIE, type SignedOutReason } from "@/lib/session-policy";
+
+/**
+ * Start Google sign-in straight away: build the OAuth URL on the server (the PKCE
+ * verifier goes into a cookie) and send the browser to Google. Afterwards
+ * /auth/callback returns them to `next` (the page they were on), or home.
+ * Server-side, so the Supabase browser client isn't shipped to every page.
+ */
+export async function signInWithGoogle(formData: FormData) {
+  const next = safeNextPath(String(formData.get("next") ?? ""), "/");
+  // Same origin the browser is on (localhost, a preview or production). Supabase only
+  // accepts redirect URLs from the project's allow-list, so a forged Origin can't misuse this.
+  const origin = (await headers()).get("origin") ?? siteUrl();
+  const supabase = await createClient();
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo: `${origin}/auth/callback?next=${encodeURIComponent(next)}` },
+  });
+  if (error || !data.url) redirect("/auth/error");
+  redirect(data.url);
+}
 
 async function endSession() {
   const supabase = await createClient();

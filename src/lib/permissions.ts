@@ -225,21 +225,23 @@ export function sideNavFor(access: Access): SideNavGroup[] {
 }
 
 /**
- * The "Join" call to action, per person: visitors and people without a
+ * The "Join Us" call to action, per person: visitors and people without a
  * Dashboard get Join; pending applicants "View application"; everyone else
  * "Dashboard".
  */
 export function joinCta(signedIn: boolean, access: Access): { href: string; label: string; kind: "join" | "application" | "dashboard" } {
-  if (!signedIn || !hasDashboard(access)) return { href: "/join", label: "Join the club", kind: "join" };
+  if (!signedIn || !hasDashboard(access)) return { href: "/join", label: "Join Us", kind: "join" };
   if (standingOf(access) === "pending") return { href: "/dashboard", label: "View application", kind: "application" };
   return { href: "/dashboard", label: "Dashboard", kind: "dashboard" };
 }
 
 /** Where a signed-in user without access to a page is sent. */
-export const deniedRedirect = (access: Access) => (hasDashboard(access) ? "/dashboard?denied=1" : "/join");
+// Never /join: people without a Dashboard just get the home page (with a short notice) and the Join Us button.
+export const deniedRedirect = (access: Access) => (hasDashboard(access) ? "/dashboard?denied=1" : "/?denied=1");
 
 /** Only allow same-origin relative redirect targets (blocks //evil.com). */
-export function safeNextPath(next: string | null | undefined, fallback = "/dashboard") {
+/** Same-origin path to return to after sign-in; home by default. */
+export function safeNextPath(next: string | null | undefined, fallback = "/") {
   if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) {
     return fallback;
   }

@@ -58,7 +58,7 @@ export function UserMenu({
           </DropdownMenuItem>
         ) : (
           <DropdownMenuItem asChild>
-            <Link href="/join"><UserPlus /> Join the club</Link>
+            <Link href="/join"><UserPlus /> Join Us</Link>
           </DropdownMenuItem>
         )}
         {adminHref && (

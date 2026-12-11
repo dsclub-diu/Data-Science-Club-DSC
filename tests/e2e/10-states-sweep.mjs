@@ -34,7 +34,7 @@ p = await page(2); await go(p, "/dashboard/approvals"); await sleep(1500);
 ok("error boundary renders", (await p.evaluate(() => document.body.innerText)).includes("Something went wrong"));
 await shot(p, "s10-error", false);
 await sql(`alter function public.review_queue_x() rename to review_queue`);
-await p.click("button"); // dev overlay may intercept; then reload
+await p.click("main button"); // "Try again" (dev overlay may intercept; then reload)
 await go(p, "/dashboard/approvals");
 ok("recovers after fix", (await p.$eval("main", (m) => m.innerText)).includes("Approvals"));
 errs.splice(0, errs.length, ...errs.filter((e) => !/review_queue|approvals/.test(e)));
@@ -44,7 +44,7 @@ errs.splice(0, errs.length, ...errs.filter((e) => !/review_queue|approvals/.test
   const links = await p.$$eval('footer nav[aria-label="Footer"] a', (as) => as.map((a) => a.getAttribute("href")));
   ok(`footer links privacy, terms, contact (${links})`, links.includes("/privacy") && links.includes("/terms") && links.includes("mailto:dsclub@diu.edu.bd"));
   await Promise.all([p.waitForNavigation({ waitUntil: "networkidle0" }), p.click('footer a[href="/privacy"]')]);
-  const t = await p.$eval("main", (e) => e.innerText);
+  await shot(p, "s10-privacy-dark"); const t = await p.$eval("main", (e) => e.innerText);
   ok("privacy covers the data, who sees it, and deletion", ["bKash transaction ID", "student ID", "photo", "Who sees it", "deleted", "dsclub@diu.edu.bd"].every((x) => t.includes(x)));
   await Promise.all([p.waitForNavigation({ waitUntil: "networkidle0" }), p.click('footer a[href="/terms"]')]);
   ok("terms page from footer", p.url().endsWith("/terms") && (await p.$eval("main h1", (e) => e.textContent)) === "Terms");

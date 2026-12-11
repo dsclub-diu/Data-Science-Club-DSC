@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { revalidatePublic } from "@/lib/public-cache";
 import { z } from "zod";
 import { assertAccess } from "@/lib/auth";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
@@ -21,7 +22,7 @@ const schema = z.object({
 export type AnnouncementInput = z.input<typeof schema>;
 
 const poster = () => assertAccess({ any: ["announcements.post", "announcements.moderate"] });
-const refresh = () => { revalidatePath("/dashboard/announce"); revalidatePath("/announcements"); revalidatePath("/"); };
+const refresh = () => { revalidatePublic("announcements", "home"); revalidatePath("/dashboard/announce"); revalidatePath("/announcements"); revalidatePath("/"); };
 
 /** Create (id null) or edit. Optionally email it out straight after. */
 export async function saveAnnouncement(id: string | null, input: AnnouncementInput, email: Audience | null): Promise<ActionResult> {

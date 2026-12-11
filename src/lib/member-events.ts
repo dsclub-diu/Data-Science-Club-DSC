@@ -1,7 +1,7 @@
 import "server-only";
 import { enqueueEmail, PRIORITY } from "@/lib/email-queue";
 import { rejectionEmail } from "@/lib/email-templates";
-import { issueWelcome } from "@/lib/id-card-server";
+import { issueWelcome, type WelcomeResult } from "@/lib/id-card-server";
 import { createAdminClient } from "@/lib/supabase/server";
 
 /** Name + login email of a member (secret key; callers have checked permissions). */
@@ -11,8 +11,8 @@ export async function contactOf(memberId: string): Promise<{ email: string | nul
   return { email: (data?.email as string | null) ?? null, name: (data?.full_name as string | null) ?? null };
 }
 
-/** After approve_member(): generate the ID card and queue the welcome email (card attached). */
-export async function onMemberApproved(memberId: string): Promise<boolean> {
+/** After approve_member(): generate the ID card and send the welcome email now (card attached; queued for retry on failure). */
+export async function onMemberApproved(memberId: string): Promise<WelcomeResult> {
   return issueWelcome(memberId);
 }
 

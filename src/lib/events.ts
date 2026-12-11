@@ -1,6 +1,6 @@
 import "server-only";
 import { cache } from "react";
-import { createClient } from "@/lib/supabase/server";
+import { createPublicClient, publicCached } from "@/lib/public-cache";
 
 export type ClubEvent = {
   id: string;
@@ -27,44 +27,35 @@ export type EventsList =
   | { ok: true; upcoming: ClubEvent[]; past: ClubEvent[] }
   | { ok: false };
 
-/** Upcoming (incl. happening now) soonest first; recent past events newest first. */
-export async function getEvents(now = new Date()): Promise<EventsList> {
-  const supabase = await createClient();
-  const iso = now.toISOString();
+/** Upcoming (incl. happening now) soonest first; recent past events newest first. Cached (public). */
+const loadEvents = publicCached(async () => {
+  const supabase = createPublicClient();
+  const iso = new Date().toISOString();
   const [upcoming, past] = await Promise.all([
-    supabase
-      .from("events")
-      .select(COLUMNS)
-      .in("status", PUBLIC_STATUSES)
-      .gte("ends_at", iso)
-      .order("starts_at", { ascending: true }),
-    supabase
-      .from("events")
-      .select(COLUMNS)
-      .in("status", PUBLIC_STATUSES)
-      .lt("ends_at", iso)
-      .order("starts_at", { ascending: false })
-      .limit(PAST_LIMIT),
+    supabase.from("events").select(COLUMNS).in("status", PUBLIC_STATUSES).gte("ends_at", iso).order("starts_at", { ascending: true }),
+    supabase.from("events").select(COLUMNS).in("status", PUBLIC_STATUSES).lt("ends_at", iso).order("starts_at", { ascending: false }).limit(PAST_LIMIT),
   ]);
-  if (upcoming.error || past.error) {
-    console.error("[events] load failed:", (upcoming.error ?? past.error)?.message);
+  if (upcoming.error || past.error) throw new Error(`[events] load failed: ${(upcoming.error ?? past.error)?.message}`);
+  return { upcoming: upcoming.data as ClubEvent[], past: past.data as ClubEvent[] };
+}, "events", ["events", "home"]);
+
+export async function getEvents(): Promise<EventsList> {
+  try {
+    return { ok: true, ...(await loadEvents()) };
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : e);
     return { ok: false };
   }
-  return { ok: true, upcoming: upcoming.data as ClubEvent[], past: past.data as ClubEvent[] };
 }
 
-/** One public event by slug; null if missing/draft. Cached so metadata + page share one query. */
-export const getEventBySlug = cache(async (slug: string): Promise<ClubEvent | null> => {
-  const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("events")
-    .select(COLUMNS)
-    .eq("slug", slug)
-    .in("status", PUBLIC_STATUSES)
-    .maybeSingle();
+const loadEventBySlug = publicCached(async (slug: string): Promise<ClubEvent | null> => {
+  const { data, error } = await createPublicClient().from("events").select(COLUMNS).eq("slug", slug).in("status", PUBLIC_STATUSES).maybeSingle();
   if (error) {
     console.error("[events] load by slug failed:", error.message);
     throw new Error("Failed to load event");
   }
   return data as ClubEvent | null;
-});
+}, "event-by-slug", ["events"]);
+
+/** One public event by slug; null if missing/draft. Per-request cache so metadata + page share one lookup. */
+export const getEventBySlug = cache((slug: string) => loadEventBySlug(slug));

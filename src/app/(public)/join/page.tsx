@@ -10,7 +10,7 @@ import { getMyMember, getSiteSettings } from "@/lib/membership-server";
 import { safeNextPath } from "@/lib/permissions";
 
 export const metadata = {
-  title: "Join",
+  title: "Join Us",
   description: "Become a member of the Data Science Club, Daffodil International University.",
 };
 
@@ -24,7 +24,7 @@ const PERKS = [
 export default async function JoinPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   const { next } = await searchParams;
   const { user, profile } = await getSession();
-  // Sign-in for a protected page (requireUser -> /join?next=...): go straight back.
+  // Old-style /join?next=... links (bookmarks, emails): signed-in people go straight back.
   if (user && next) redirect(safeNextPath(next));
 
   const [member, settings] = await Promise.all([user ? getMyMember(user.id) : null, getSiteSettings()]);
@@ -48,7 +48,7 @@ export default async function JoinPage({ searchParams }: { searchParams: Promise
               Sign in with Google to start your application. Already a member? Signing in takes you to your account.
             </p>
             <div className="mt-6 flex justify-center">
-              <SignInButton next="/join" size="lg" label="Sign in with Google" />
+              <SignInButton next="/join" size="lg" label="Sign in" />
             </div>
           </div>
         ) : member?.status === "active" || member?.status === "alumni" ? (
@@ -94,7 +94,7 @@ export default async function JoinPage({ searchParams }: { searchParams: Promise
                 batch: member?.batch ?? profile?.batch ?? "",
                 expected_graduation: dateToMonth(member?.expected_graduation),
                 phone: member?.phone ?? profile?.phone ?? "",
-                university_email: member?.university_email ?? (user.email?.endsWith("@diu.edu.bd") ? user.email : ""),
+                university_email: member?.university_email ?? user.email ?? "", // prefilled with the Google email; editable
                 github_linkedin: member?.github_linkedin ?? "",
                 interests: (member?.interests ?? []) as ApplicationFormInterests,
                 bkash_number: member?.bkash_number ?? "",

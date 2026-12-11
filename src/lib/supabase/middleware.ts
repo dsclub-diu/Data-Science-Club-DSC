@@ -61,8 +61,9 @@ export async function updateSession(request: NextRequest) {
 
   if (!user) {
     const url = request.nextUrl.clone();
-    url.pathname = "/join";
-    url.search = `?next=${encodeURIComponent(pathname + search)}`;
+    // Home with a "sign in to continue" notice; signing in returns to the page they wanted.
+    url.pathname = "/";
+    url.search = `?signin=1&next=${encodeURIComponent(pathname + search)}`;
     return redirectWithCookies(url, response);
   }
 

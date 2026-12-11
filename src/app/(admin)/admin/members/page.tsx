@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { Download, Search } from "lucide-react";
 import { MemberTable, type DirectoryRow } from "@/components/admin/member-table";
 import { Button } from "@/components/ui/button";
@@ -11,13 +10,16 @@ import { cn } from "@/lib/utils";
 export const metadata = { title: "Members" };
 
 const PAGE = 50;
-const TABS = [["all", "All"], ["active", "Active"], ["alumni", "Alumni"], ["pending", "Pending"], ["suspended", "Suspended"], ["rejected", "Rejected"]] as const;
+// "committee" isn't a status: members who currently hold a committee position (?role=committee).
+const TABS = [["all", "All"], ["active", "Active"], ["alumni", "Alumni"], ["committee", "Committee"], ["pending", "Pending"], ["suspended", "Suspended"], ["rejected", "Rejected"]] as const;
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; page?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; page?: string; role?: string; sort?: string }> }) {
   const { access } = await requireRoute("/admin/members");
   const sp = await searchParams;
   const status = (MEMBER_STATUSES as readonly string[]).includes(sp.status ?? "") ? sp.status! : null;
   const q = (sp.q ?? "").trim().slice(0, 100);
+  const role = !status && sp.role === "committee" ? "committee" : null;
+  const sort = sp.sort === "role" ? "role" : null;
   const page = Math.max(1, Number(sp.page) || 1);
   const canView = can(access, "members.view");
 
@@ -26,7 +28,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   if (canView) {
     const supabase = await createClient();
     const [{ data, error }, { data: c }] = await Promise.all([
-      supabase.rpc("member_directory", { p_status: status, p_search: q || null, p_limit: PAGE, p_offset: (page - 1) * PAGE }),
+      supabase.rpc("member_directory", { p_status: status, p_search: q || null, p_limit: PAGE, p_offset: (page - 1) * PAGE, p_role: role, p_sort: sort }),
       supabase.rpc("member_status_counts"),
     ]);
     if (error) throw new Error(`[admin/members] load failed: ${error.message}`);
@@ -35,10 +37,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   }
   const total = rows.length ? Number(rows[0].total) : 0;
   const pages = Math.max(1, Math.ceil(total / PAGE));
-  const href = (o: { status?: string | null; q?: string; page?: number }) => {
+  const href = (o: { status?: string | null; role?: string | null; sort?: string | null; q?: string; page?: number }) => {
     const p = new URLSearchParams();
     const s = o.status === undefined ? status : o.status;
     if (s) p.set("status", s);
+    const r = o.role === undefined ? role : o.role;
+    if (r && !s) p.set("role", r);
+    const so = o.sort === undefined ? sort : o.sort;
+    if (so) p.set("sort", so);
     const qq = o.q ?? q;
     if (qq) p.set("q", qq);
     if (o.page && o.page > 1) p.set("page", String(o.page));
@@ -67,14 +73,17 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             <nav aria-label="Status" className="relative overflow-x-auto">
               <ul className="glass flex w-max gap-1 rounded-xl p-1">
                 {TABS.map(([k, label]) => {
-                  const active = (k === "all" ? null : k) === status;
-                  const n = k === "all" ? Object.values(counts).reduce((a, b) => a + b, 0) : counts[k] ?? 0;
+                  const active = k === "committee" ? role === "committee" : (k === "all" ? null : k) === status && !role;
+                  const n = k === "all" ? MEMBER_STATUSES.reduce((a, st) => a + (counts[st] ?? 0), 0) : counts[k] ?? 0;
+                  const to = k === "committee" ? href({ status: null, role: "committee", page: 1 }) : href({ status: k === "all" ? null : k, role: null, page: 1 });
                   return (
                     <li key={k}>
-                      <Link href={href({ status: k === "all" ? null : k, page: 1 })} aria-current={active ? "page" : undefined}
+                      {/* Plain link (full load): client-side navigation to the same page with only a new
+                          query sometimes never commits here (seen before these tabs existed, e.g. on /admin/audit). */}
+                      <a href={to} aria-current={active ? "page" : undefined}
                         className={cn("flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm whitespace-nowrap", active ? "bg-brand-green font-medium text-black" : "text-muted-foreground hover:bg-accent")}>
                         {label} <span className={cn("rounded-full px-1.5 text-xs", active ? "bg-black/15" : "bg-muted")}>{n}</span>
-                      </Link>
+                      </a>
                     </li>
                   );
                 })}
@@ -82,6 +91,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             </nav>
             <form role="search" action="/admin/members" className="flex gap-2">
               {status && <input type="hidden" name="status" value={status} />}
+              {role && <input type="hidden" name="role" value={role} />}
+              {sort && <input type="hidden" name="sort" value={sort} />}
               <label htmlFor="member-q" className="sr-only">Search members</label>
               <input id="member-q" name="q" defaultValue={q} placeholder="Name, email, student ID, code, TrxID"
                 className="w-full rounded-lg border border-input bg-background/60 px-3 py-2 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/40 md:w-80" />
@@ -92,14 +103,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           {rows.length === 0 ? (
             <p className="glass rounded-2xl p-10 text-center text-muted-foreground">{q ? `No members match “${q}”.` : "No members here yet."}</p>
           ) : (
-            <MemberTable rows={rows} canEdit={can(access, "members.edit")} canExport={can(access, "members.export")} />
+            <MemberTable rows={rows} canEdit={can(access, "members.edit")} canExport={can(access, "members.export")}
+              roleSort={{ href: href({ sort: sort ? null : "role", page: 1 }), active: !!sort }} />
           )}
 
           {pages > 1 && (
             <nav aria-label="Pages" className="flex items-center justify-center gap-2 text-sm">
-              {page > 1 && <Button asChild variant="outline" size="sm"><Link href={href({ page: page - 1 })}>Previous</Link></Button>}
+              {page > 1 && <Button asChild variant="outline" size="sm"><a href={href({ page: page - 1 })}>Previous</a></Button>}
               <span className="text-muted-foreground">Page {page} of {pages} · {total} members</span>
-              {page < pages && <Button asChild variant="outline" size="sm"><Link href={href({ page: page + 1 })}>Next</Link></Button>}
+              {page < pages && <Button asChild variant="outline" size="sm"><a href={href({ page: page + 1 })}>Next</a></Button>}
             </nav>
           )}
         </>

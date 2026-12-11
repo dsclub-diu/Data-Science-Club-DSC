@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { revalidatePublic } from "@/lib/public-cache";
 import { z } from "zod";
 import { assertPermission } from "@/lib/auth";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
@@ -23,6 +24,7 @@ export type PositionInput = z.input<typeof positionSchema>;
 const done = (message: string): ActionResult => {
   revalidatePath("/admin/positions");
   revalidatePath("/committee");
+  revalidatePublic("committee", "home");
   return { ok: true, message };
 };
 

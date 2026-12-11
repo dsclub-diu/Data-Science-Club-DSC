@@ -1,3 +1,4 @@
+import { cache } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Eye, EyeOff, MessageCircle, Users } from "lucide-react";
@@ -16,20 +17,25 @@ import { createClient } from "@/lib/supabase/server";
 
 const UUID = /^[0-9a-f-]{36}$/i;
 
+/** One lookup per request, shared by the tab title and the page (RLS decides visibility). */
+const getGroup = cache(async (id: string) => {
+  const supabase = await createClient();
+  const { data } = await supabase.from("study_group_cards").select(GROUP_COLUMNS).eq("id", id).maybeSingle<GroupCard>();
+  return data;
+});
+
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!UUID.test(id)) return { title: "Study group" };
-  const supabase = await createClient();
-  const { data } = await supabase.from("study_groups").select("course_code, title").eq("id", id).maybeSingle();
-  return { title: data ? `${data.course_code}: ${data.title}` : "Study group" };
+  const g = await getGroup(id);
+  return { title: g ? `${g.course_code}: ${g.title}` : "Study group" };
 }
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { user, access } = await requireRoute("/dashboard/groups");
   const { id } = await params;
   if (!UUID.test(id)) notFound();
-  const supabase = await createClient();
-  const { data: g } = await supabase.from("study_group_cards").select(GROUP_COLUMNS).eq("id", id).maybeSingle<GroupCard>();
+  const [g, supabase] = await Promise.all([getGroup(id), createClient()]);
   if (!g) notFound(); // RLS: not visible to this person (or doesn't exist)
 
   const [{ data: rosterData, error: rosterErr }, { data: invite }, member] = await Promise.all([

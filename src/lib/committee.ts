@@ -1,5 +1,5 @@
 import "server-only";
-import { createClient } from "@/lib/supabase/server";
+import { createPublicClient, publicCached } from "@/lib/public-cache";
 
 /** One row of public.current_committee() / committee_by_term() (migration 010). Public fields only. */
 export type CommitteeMember = {
@@ -43,20 +43,27 @@ function group(rows: CommitteeMember[]): CommitteeRow[] {
   return out;
 }
 
-/**
- * Committee tree rows (row 1 = most senior). `termLabel` null = current
- * committee. Vacant positions are omitted. Works for signed-out visitors.
- */
-export async function getCommittee(termLabel: string | null = null): Promise<Committee> {
-  const supabase = await createClient();
+const loadCommitteeRows = publicCached(async (termLabel: string | null) => {
+  const supabase = createPublicClient();
   const { data, error } = termLabel
     ? await supabase.rpc("committee_by_term", { p_term_label: termLabel })
     : await supabase.rpc("current_committee");
-  if (error) {
-    console.error("[committee] load failed:", error.message);
+  if (error) throw new Error(`[committee] load failed: ${error.message}`);
+  return (data ?? []) as CommitteeMember[];
+}, "committee-rows", ["committee", "home"]);
+
+/**
+ * Committee tree rows (row 1 = most senior). `termLabel` null = current
+ * committee. Vacant positions are omitted. Same for every visitor; cached.
+ */
+export async function getCommittee(termLabel: string | null = null): Promise<Committee> {
+  let rows: CommitteeMember[];
+  try {
+    rows = await loadCommitteeRows(termLabel);
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : e);
     return { ok: false };
   }
-  const rows = (data ?? []) as CommitteeMember[];
   // Headline term: the label most rows share (e.g. "2026-27").
   const counts = new Map<string, number>();
   for (const r of rows) counts.set(r.term_label, (counts.get(r.term_label) ?? 0) + 1);
@@ -64,14 +71,18 @@ export async function getCommittee(termLabel: string | null = null): Promise<Com
   return { ok: true, termLabel: label, rows: group(rows), count: rows.length };
 }
 
+const loadPastTerms = publicCached(async () => {
+  const { data, error } = await createPublicClient().rpc("past_committee_terms");
+  if (error) throw new Error(`[committee] past terms failed: ${error.message}`);
+  return (data ?? []) as PastTerm[];
+}, "past-terms", ["committee"]);
 
 /** Past committees (no current term in them), newest first. */
 export async function getPastTerms(): Promise<PastTerm[]> {
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc("past_committee_terms");
-  if (error) {
-    console.error("[committee] past terms failed:", error.message);
+  try {
+    return await loadPastTerms();
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : e);
     return [];
   }
-  return (data ?? []) as PastTerm[];
 }

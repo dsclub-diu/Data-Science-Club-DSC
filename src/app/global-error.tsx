@@ -8,7 +8,7 @@ export default function GlobalError({ reset }: { error: Error & { digest?: strin
         <div style={{ textAlign: "center", padding: 24 }}>
           <h1 style={{ fontSize: 24 }}>Something went wrong</h1>
           <p style={{ opacity: 0.7 }}>Please try again in a moment.</p>
-          <button onClick={reset} style={{ marginTop: 16, padding: "8px 16px", borderRadius: 8, border: 0, background: "#6CCB4A", color: "#000", fontWeight: 600, cursor: "pointer" }}>Try again</button>
+          <button onClick={reset} style={{ marginTop: 16, padding: "9px 18px", borderRadius: 9999, border: 0, background: "linear-gradient(135deg,#2a8a2b,#1f7f76 48%,#1e6fe8)", color: "#fff", fontWeight: 500, cursor: "pointer", boxShadow: "inset 0 1px 0 rgb(255 255 255/.28), 0 6px 18px -8px rgb(30 111 232/.55)" }}>Try again</button>
         </div>
       </body>
     </html>

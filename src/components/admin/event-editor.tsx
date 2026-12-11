@@ -1,5 +1,7 @@
 "use client";
 
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { useState, useTransition } from "react";
 import Image from "next/image";
 import { CalendarPlus, ImageUp, Pencil, X } from "lucide-react";
@@ -9,7 +11,8 @@ import { ActionButton } from "@/components/action-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { isoToDhakaInput, slugify, type EventInput } from "@/lib/content";
+import type { EventInput } from "@/lib/content";
+import { isoToDhakaInput, slugify } from "@/lib/content-data";
 import { formatEventRange } from "@/lib/event-format";
 import { canOptimizeImage } from "@/lib/image-src";
 import { uploadImage } from "@/lib/upload-image";
@@ -108,7 +111,7 @@ function EventDialog({ id, initial, onClose }: { id: string | null; initial: Eve
                   <Image src={v.cover_image_url} alt="Cover preview" fill sizes="144px" className="object-cover" unoptimized={!canOptimizeImage(v.cover_image_url)} />
                 </div>
               )}
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-input px-3 py-2 text-sm hover:bg-accent">
+              <label className={cn(buttonVariants({ variant: "secondary" }), "cursor-pointer")}>
                 <ImageUp className="size-4" aria-hidden /> {uploading ? "Uploading…" : v.cover_image_url ? "Replace" : "Upload"}
                 <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" className="sr-only" data-testid="cover-input" disabled={uploading}
                   onChange={async (e) => {

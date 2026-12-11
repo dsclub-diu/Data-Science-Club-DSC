@@ -75,8 +75,8 @@ export function ApplicationForm({ initial, bkash }: { initial: ApplicationInput;
         <Field label="Student ID" htmlFor={id("student_id")} error={msg("student_id")}>
           <input id={id("student_id")} inputMode="numeric" maxLength={20} placeholder="221-15-1234" className={input} {...register("student_id")} {...aria("student_id")} />
         </Field>
-        <Field label="DIU email" htmlFor={id("university_email")} error={msg("university_email")}>
-          <input id={id("university_email")} type="email" autoComplete="email" maxLength={120} placeholder="name15-1234@diu.edu.bd" className={input} {...register("university_email")} {...aria("university_email")} />
+        <Field label="Email" htmlFor={id("university_email")} error={msg("university_email")}>
+          <input id={id("university_email")} type="email" autoComplete="email" maxLength={254} placeholder="you@example.com" className={input} {...register("university_email")} {...aria("university_email")} />
         </Field>
       </div>
 
@@ -144,8 +144,8 @@ export function ApplicationForm({ initial, bkash }: { initial: ApplicationInput;
         {msg("consent") && <p id={`${id("consent")}-error`} className="mt-1 text-sm text-destructive">{msg("consent")}</p>}
       </div>
 
-      <Button type="submit" size="lg" disabled={pending} className="w-full sm:w-auto">
-        <Send aria-hidden /> {pending ? "Submitting…" : "Submit application"}
+      <Button type="submit" size="lg" loading={pending} className="w-full sm:w-auto">
+        {!pending && <Send aria-hidden />} {pending ? "Submitting…" : "Submit application"}
       </Button>
     </form>
   );

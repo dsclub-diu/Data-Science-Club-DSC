@@ -6,10 +6,10 @@ const card = (n) => `li[aria-labelledby="app-${id(n)}"]`;
 const clickBtn = async (p, scope, label) => (await p.evaluateHandle((s, l) => [...document.querySelector(s).querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(l)), scope, label)).click();
 let p = await page(2);
 await go(p, "/dashboard/approvals");
-await clickBtn(p, card(4), "Mark payment verified"); await sleep(2500);
-await clickBtn(p, card(4), "Approve");
-// Production queues the welcome email for the cron job; dev sends it right away.
-const welcomeRe = MODE === "dev" ? "Welcome email sent" : "Welcome email queued";
+await clickBtn(p, card(4), "Approve"); await p.waitForSelector("[data-testid=approve-statement]");
+await clickBtn(p, "[role=dialog]", "Confirm");
+// Sent right away on approve (dev and production alike).
+const welcomeRe = /Approved\. Email sent/.source;
 await p.waitForFunction((re) => [...document.querySelectorAll("[data-sonner-toast]")].some((t) => new RegExp(re).test(t.innerText)), { timeout: 60000 }, welcomeRe).catch(() => {});
 const toastTxt = await p.evaluate(() => [...document.querySelectorAll("[data-sonner-toast]")].map((t) => t.innerText).join(" | "));
 ok(`approve toast: ${welcomeRe} (${toastTxt.replace(/\s+/g, " ")})`, new RegExp(welcomeRe).test(toastTxt));
@@ -17,11 +17,10 @@ const m = (await sql(`select card_path, card_fingerprint, member_code from membe
 ok(`card stored ${m.card_path}`, m.card_path === `${id(4)}/card.png` && m.card_fingerprint);
 const files = await (await fetch(`${MOCK}/__files`)).json();
 ok("card in id-cards bucket", files.includes(`id-cards/${id(4)}/card.png`));
-const q = (await sql(`select kind, attachments from email_queue where to_address='pending@x.test'`));
-ok("welcome queued with attachment", q.length === 1 && q[0].kind === "welcome" && q[0].attachments[0].path === `${id(4)}/card.png`);
-const r = await (await fetch(`${BASE}/api/cron/send-mail`, { headers: { authorization: `Bearer ${SECRET}` } })).json();
+const q = (await sql(`select kind, status, attachments from email_queue where to_address='pending@x.test'`));
+ok("welcome recorded as sent, with attachment", q.length === 1 && q[0].kind === "welcome" && q[0].status === "sent" && q[0].attachments[0].path === `${id(4)}/card.png`);
 const mail = readFileSync("smtp-out.jsonl", "utf8");
-ok(`welcome sent with PNG attachment (${MODE}: ${JSON.stringify(r)})`, (MODE === "dev" || r.sent >= 1) && mail.includes(`DSC-ID-${m.member_code}.png`) && mail.includes("image/png"));
+ok(`welcome sent with PNG attachment, no cron run needed (${MODE})`, mail.includes(`DSC-ID-${m.member_code}.png`) && mail.includes("image/png"));
 // member view
 p = await page(4);
 await go(p, "/dashboard/id-card");
@@ -50,7 +49,7 @@ const fp2 = (await sql(`select card_fingerprint from members where id=$1`, [id(4
 ok("position change regenerates card", fp2 && fp2 !== fp1);
 // others can't fetch someone else's card; non-member gets 404
 p = await page(3); await go(p, "/dashboard/id-card");
-ok(`non-member has no card page (${p.url()})`, p.url().includes("/join"));
+ok(`non-member has no card page (${p.url()})`, new URL(p.url()).pathname === "/");
 ok("non-member image route 404", (await p.evaluate(async () => (await fetch("/dashboard/id-card/card.png")).status)) === 404);
 ok("signed out image route 401", (await fetch(`${BASE}/dashboard/id-card/card.png`)).status === 401);
 p = await page(4, { width: 375, height: 800, scheme: "light" }); await go(p, "/dashboard/id-card");
@@ -79,13 +78,13 @@ await shot(p, "s4-idcard-375-light");
   await a.keyboard.press("Escape").catch(() => {});
   await go(a, `/admin/members?q=${encodeURIComponent(member.member_code)}`);
   await actionsFor(a, name); await pick(a, "Resend welcome email");
-  const expect = MODE === "dev" ? "Welcome email sent" : "Welcome email queued";
-  ok(`resend: ${expect}, card attached`, await lastToast(a, `${expect} for ${member.member_code}, ID card attached`));
+  const expect = "Email sent";
+  ok(`resend: sent right away`, await lastToast(a, `Welcome email for ${member.member_code}: Email sent[.]`));
   const after = await welcomes();
   const newest = after.at(-1);
   ok(`resend: one new welcome row (${before} → ${after.length})`, after.length === before + 1);
   ok("resend: current card attached", newest.attachments?.[0]?.path === `${id(4)}/card.png` && newest.attachments[0].bucket === "id-cards");
-  ok(`resend: ${MODE === "dev" ? "sent right away in dev" : "left for the cron job in production"} (${newest.status})`, MODE === "dev" ? newest.status === "sent" : newest.status === "pending");
+  ok(`resend: sent right away (${newest.status})`, newest.status === "sent" && readFileSync("smtp-out.jsonl", "utf8").includes(member.email));
   ok("resend: QR / verify code unchanged", (await sql(`select verify_code from members where id=$1`, [id(4)]))[0].verify_code === member.verify_code);
   const audit = await sql(`select actor_id, target_id, new_data from audit_log where action='members.resend_welcome' order by id desc limit 1`);
   ok("resend: audited (actor, member, address)", audit.length === 1 && audit[0].actor_id === id(2) && audit[0].target_id === id(4) && JSON.stringify(audit[0].new_data).includes(member.email));
@@ -99,6 +98,20 @@ await shot(p, "s4-idcard-375-light");
   const s = await page(1); await go(s, `/admin/members?q=${encodeURIComponent(member.member_code)}`);
   await actionsFor(s, name); await pick(s, "Resend welcome email");
   ok("resend: super admin allowed", await lastToast(s, expect));
+
+  // Daily limit used up -> stays queued, toast says it will retry; the cron job sends it later.
+  await sql(`update email_queue set created_at = now() - interval '11 minutes' where kind='welcome' and to_address=$1`, [member.email]);
+  await sql(`insert into email_queue (to_address, subject, html, kind, status, sent_at) select 'filler@x.test', 'filler', '<p>x</p>', 'other', 'sent', now() from generate_series(1, 450)`);
+  await go(s, `/admin/members?q=${encodeURIComponent(member.member_code)}`);
+  await actionsFor(s, name); await pick(s, "Resend welcome email");
+  ok("resend at the daily limit: \"Email will retry automatically\"", await lastToast(s, /Email will retry automatically \(today's sending limit is reached\)/.source));
+  const held = (await welcomes()).at(-1);
+  ok(`…left pending for the cron job (${held.status})`, held.status === "pending");
+  const wa = (await sql(`select new_data from audit_log where action='email.welcome' order by id desc limit 1`))[0].new_data;
+  ok(`…audit says queued: daily_limit (${JSON.stringify(wa)})`, wa.result === "queued" && wa.reason === "daily_limit" && wa.via === "resend");
+  await sql(`delete from email_queue where to_address='filler@x.test'`);
+  const cron = await (await fetch(`${BASE}/api/cron/send-mail`, { headers: { authorization: `Bearer ${SECRET}` } })).json();
+  ok(`…next cron run sends it (${JSON.stringify(cron)})`, (await sql(`select status from email_queue where id=$1`, [held.id]))[0].status === "sent");
 
   // Without members.edit there is no actions menu at all.
   const treasurerEdits = (await sql(`select count(*)::int n from committee_terms t join position_permissions pp on pp.position_id=t.position_id where t.member_id=$1 and pp.permission_key='members.edit'`, [id(11)]))[0].n > 0;

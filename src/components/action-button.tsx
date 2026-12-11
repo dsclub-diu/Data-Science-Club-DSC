@@ -16,7 +16,7 @@ export function ActionButton({ action, children, confirm, variant = "outline", s
   const [armed, setArmed] = useState(false);
   const [pending, start] = useTransition();
   return (
-    <Button {...rest} size={size} variant={armed ? "destructive" : variant} disabled={pending || rest.disabled}
+    <Button {...rest} size={size} variant={armed ? "destructive" : variant} loading={pending}
       onBlur={() => setArmed(false)}
       onClick={() => {
         if (confirm && !armed) return setArmed(true);

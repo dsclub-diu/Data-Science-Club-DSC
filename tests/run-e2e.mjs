@@ -37,6 +37,8 @@ const ENV = {
   // too, to check that OAuth wins when both are configured.
   GMAIL_CLIENT_ID: "e2e-client.apps.googleusercontent.com", GMAIL_CLIENT_SECRET: "e2e-client-secret",
   GMAIL_REFRESH_TOKEN: "1//e2e-refresh-token", GMAIL_TOKEN_URL: `${MOCK}/__oauth/token`, SMTP_PASS: "x",
+  // Specs change the database directly between page loads, so public pages must not be cached here.
+  PUBLIC_CACHE_SECONDS: "0",
   MAIL_FROM: "DSC Test <no-reply@example.test>",
   CRON_SECRET: "test-cron-secret-0123456789",
   SITE_URL: BASE, DAILY_SEND_LIMIT: "450", DIGEST_HOUR_DHAKA: "0",

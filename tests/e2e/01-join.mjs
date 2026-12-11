@@ -16,7 +16,9 @@ await p.click("form button[type=submit]"); await sleep(400);
 const errsShown = await p.$$eval("form [aria-invalid=true]", (els) => els.length);
 ok(`empty submit shows field errors (${errsShown})`, errsShown >= 6);
 await fillBy(p, "Student ID", "221-15-0003");
-await fillBy(p, "DIU email", "nadia@gmail.com");
+const gmail = (await sql(`select email from auth.users where id=$1`, [id(3)]))[0].email;
+ok(`email prefilled with the Google email (${gmail})`, (await (await lbl(p, "Email")).evaluate((e) => e.value)) === gmail);
+await fillBy(p, "Email", "nadia@not-an-email");
 await fillBy(p, "Department", "CSE");
 await fillBy(p, "Batch", "61");
 const month = await lbl(p, "Expected graduation"); await month.evaluate((e) => { e.focus(); });
@@ -26,8 +28,8 @@ await fillBy(p, "Transaction ID", "abc12345xy");
 await p.click("input[value=nlp] + span");
 await p.click("form button[type=submit]"); await sleep(500);
 const emailErr = await p.evaluate(() => document.querySelector("[aria-invalid=true]")?.closest("div")?.innerText);
-ok(`non-DIU email rejected client-side (${emailErr?.replace(/\s+/g, " ")})`, /diu\.edu\.bd/.test(emailErr ?? ""));
-await fillBy(p, "DIU email", "nadia15-0003@diu.edu.bd");
+ok(`bad email format rejected client-side (${emailErr?.replace(/\s+/g, " ")})`, /valid email/.test(emailErr ?? ""));
+await fillBy(p, "Email", "Nadia.Rahman@Gmail.com"); // any provider is fine
 await p.click("form button[type=submit]"); await sleep(400);
 ok("consent required", (await text(p)).includes("Please agree to continue."));
 await p.click("input[name=consent]");
@@ -35,7 +37,8 @@ await shot(p, "s1-join-filled-dark");
 await Promise.all([p.waitForNavigation({ waitUntil: "networkidle0", timeout: 60000 }).catch(() => {}), p.click("form button[type=submit]")]);
 await sleep(800);
 ok(`redirected to dashboard (${p.url()})`, p.url().endsWith("/dashboard"));
-const row = (await sql(`select status, bkash_trxid, bkash_number, expected_graduation::text g, interests, fee_amount from members where id=$1`, [id(3)]))[0];
+const row = (await sql(`select status, bkash_trxid, bkash_number, expected_graduation::text g, interests, fee_amount, university_email from members where id=$1`, [id(3)]))[0];
+ok(`non-DIU email stored, lower-cased (${row?.university_email})`, row?.university_email === "nadia.rahman@gmail.com");
 ok(`row stored normalised ${JSON.stringify(row)}`, row?.status === "pending" && row.bkash_trxid === "ABC12345XY" && row.bkash_number === "01812345678" && row.g === "2028-06-01" && row.interests.includes("nlp"));
 ok("dashboard timeline", /Submitted.*Payment verified.*In progress.*Approved.*Waiting/.test(await text(p)));
 await shot(p, "s1-dashboard-pending-dark");
@@ -63,9 +66,12 @@ ok("active member dashboard shows code", (await text(p)).includes("DSC-2026-0001
 await shot(p, "s1-dashboard-member-light");
 await go(p, "/join");
 ok("member sees You're a member", (await text(p)).includes("You're a member"));
-// Suspended members have no Dashboard: /dashboard sends them to /join, which shows the status.
+// Suspended members have no Dashboard: /dashboard sends them home (no auto-redirect to /join);
+// /join itself shows the status.
 p = await page(12); await go(p, "/dashboard");
-ok(`suspended -> join status (${p.url()})`, p.url().includes("/join") && (await text(p)).includes("Membership suspended"));
+ok(`suspended -> home (${p.url()})`, new URL(p.url()).pathname === "/");
+await go(p, "/join");
+ok("suspended: /join shows status", (await text(p)).includes("Membership suspended"));
 
 // mobile 375
 p = await page(3, { width: 375, height: 800 }); await sql(`delete from members where id=$1`, [id(3)]);

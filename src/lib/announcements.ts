@@ -1,4 +1,5 @@
 import "server-only";
+import { createPublicClient, publicCached } from "@/lib/public-cache";
 import { createClient } from "@/lib/supabase/server";
 
 export type Announcement = {
@@ -13,13 +14,29 @@ export const ANNOUNCEMENT_COLUMNS = "id, title, body, audience, pinned, status, 
  * off and RLS decides whether members-only posts are included.
  */
 export async function getAnnouncements(limit = 50, { publicOnly = false } = {}): Promise<Announcement[]> {
+  if (publicOnly) {
+    try {
+      return await loadPublicAnnouncements(limit);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : e);
+      return [];
+    }
+  }
   const supabase = await createClient();
-  let query = supabase.from("announcement_feed").select(ANNOUNCEMENT_COLUMNS).eq("status", "published");
-  if (publicOnly) query = query.eq("audience", "public");
-  const { data, error } = await query.order("pinned", { ascending: false }).order("published_at", { ascending: false }).limit(limit);
+  const { data, error } = await supabase.from("announcement_feed").select(ANNOUNCEMENT_COLUMNS).eq("status", "published")
+    .order("pinned", { ascending: false }).order("published_at", { ascending: false }).limit(limit);
   if (error) {
     console.error("[announcements] load failed:", error.message);
     return [];
   }
   return (data ?? []) as Announcement[];
 }
+
+/** Public posts only: identical for everyone, so cached (see public-cache.ts). */
+const loadPublicAnnouncements = publicCached(async (limit: number) => {
+  const { data, error } = await createPublicClient().from("announcement_feed").select(ANNOUNCEMENT_COLUMNS)
+    .eq("status", "published").eq("audience", "public")
+    .order("pinned", { ascending: false }).order("published_at", { ascending: false }).limit(limit);
+  if (error) throw new Error(`[announcements] load failed: ${error.message}`);
+  return (data ?? []) as Announcement[];
+}, "public-announcements", ["announcements", "home"]);

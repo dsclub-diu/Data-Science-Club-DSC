@@ -590,7 +590,70 @@ Set these in Vercel → Project → Settings → Environment Variables (Producti
 | `SMTP_PORT` | Optional | Default `465` (SSL). |
 | `DAILY_SEND_LIMIT` | Optional | Emails per Dhaka day. Default `450` (under Gmail's limit). |
 | `DIGEST_HOUR_DHAKA` | Optional | Hour (0–23) after which the daily approver digest is queued. Default `9`. |
+| `PUBLIC_CACHE_SECONDS` | Optional | How long public page data (home, committee, events, gallery, public announcements) is cached. Default `60`; `0` turns caching off. Admin edits clear it immediately either way. |
 
 Set automatically, don't add them yourself: `VERCEL_URL` (Vercel), `NODE_ENV` (Next.js). Test-only, never set in Vercel: `E2E_DIST_DIR`, `E2E_MODE`, `GMAIL_TOKEN_URL` (the e2e runner sets them; `GMAIL_TOKEN_URL` is ignored unless it's a loopback address).
 
 Not environment variables but also needed in production (Supabase → Vault, see the mail cron section): `dsc_cron_secret` (same value as `CRON_SECRET`) and `dsc_site_url` (same as `SITE_URL`).
+
+## Sign-in return, navbar active state, performance, Join Us + buttons (2026-12-11)
+
+### Measured: `next build`, First Load JS per route
+Measured before any change and after all of them (same machine, Next 15.5 Turbopack). Middleware unchanged at 98.4 kB.
+
+| Route | Before | After | Change |
+|---|---:|---:|---:|
+| `/admin/content` | 393 kB | 208 kB | -185 kB |
+| `/dashboard/profile` | 388 kB | 318 kB | -70 kB |
+| `/join` | 381 kB | 311 kB | -70 kB |
+| `/admin/committee` | 375 kB | 208 kB | -167 kB |
+| `/admin/members` | 374 kB | 206 kB | -168 kB |
+| `/dashboard/approvals` | 370 kB | 203 kB | -167 kB |
+| `/dashboard/groups` | 368 kB | 297 kB | -71 kB |
+| `/dashboard/groups/[id]` | 368 kB | 297 kB | -71 kB |
+| `/dashboard/resources` | 367 kB | 297 kB | -70 kB |
+| `/dashboard/announce` | 295 kB | 206 kB | -89 kB |
+| `/dashboard/email` | 290 kB | 202 kB | -88 kB |
+| `/admin/positions` | 276 kB | 205 kB | -71 kB |
+| `/admin/super-admins` | 272 kB | 201 kB | -71 kB |
+| `/admin/settings` | 271 kB | 201 kB | -70 kB |
+| `/` | 269 kB | 200 kB | -69 kB |
+| `/admin` | 269 kB | 199 kB | -70 kB |
+| `/admin/audit` | 269 kB | 199 kB | -70 kB |
+| `/dashboard` | 269 kB | 199 kB | -70 kB |
+| `/dashboard/announcements` | 269 kB | 199 kB | -70 kB |
+| `/dashboard/id-card` | 269 kB | 199 kB | -70 kB |
+| `/dashboard/moderation` | 269 kB | 199 kB | -70 kB |
+| `/dashboard/verify` | 269 kB | 199 kB | -70 kB |
+| `/dashboard/verify/[code]` | 269 kB | 199 kB | -70 kB |
+| `/committee` | 268 kB | 198 kB | -70 kB |
+| `/gallery/[slug]` | 268 kB | 197 kB | -71 kB |
+| `/announcements` | 265 kB | 195 kB | -70 kB |
+| `/events` | 265 kB | 195 kB | -70 kB |
+| `/events/[slug]` | 265 kB | 195 kB | -70 kB |
+| `/gallery` | 265 kB | 195 kB | -70 kB |
+| `/privacy` | 264 kB | 195 kB | -69 kB |
+| `/terms` | 264 kB | 195 kB | -69 kB |
+| `/_not-found` | 263 kB | 194 kB | -69 kB |
+| `/auth/error` | 263 kB | 194 kB | -69 kB |
+| **Shared by all** | 282 kB | 215 kB | -67 kB |
+
+Where it came from:
+- **Supabase JS in every page (−70 kB everywhere).** The only shared user was the sign-in button. It now posts to a server action (`signInWithGoogle`) that gets the Google URL server-side. The two uploaders import the browser client on first upload.
+- **zod in admin/EC pages (−100 kB more on /admin/content, /admin/committee, /admin/members, /dashboard/approvals).** Client components imported constants (departments, statuses, slugify, Dhaka date helpers) from modules that also define zod schemas. These now live in zod-free `membership-data.ts`, `content-data.ts` and `profile-data.ts`.
+- **marked (markdown) is no longer in /dashboard/announce and /dashboard/email** (−18 kB). The preview loads it after the editor appears.
+- **Still heaviest:** /dashboard/profile (318), /join (311), /dashboard/groups + resources (297). Their forms validate with zod in the browser on purpose, so the same rules run on both sides. Dropping that would mean hand-written client checks.
+- **three.js** (~290 kB raw) is only referenced by the home page's lazy chunk manifest (checked in `.next`), loaded after first paint via `next/dynamic` with `ssr: false`.
+
+### Other changes
+- **Hero:** stops its render loop once the "IN DATA we trust" handoff finishes and the page is still, and when the tab is hidden. It resumes on scroll or when the tab is shown again. Devices with ≤4 cores or ≤4 GB memory get the mobile settings (lower pixel ratio and fewer particles). Reduced motion was already handled. The look is unchanged.
+- **Watermark:** the light and dark PNGs (~330 kB each) were both preloaded on every page. Now only the visible theme's file downloads.
+- **Public data cache:** home sections, committee, events, gallery and public announcements are read with an anonymous client and cached for 60 s (`src/lib/public-cache.ts`). Every admin/EC action that changes them calls `revalidatePublic()`, so edits show immediately. Pages remain dynamic because the navbar reads the session cookie, so the caching happens at the data level and each request no longer hits Supabase for these reads.
+- **Loading skeletons:** /dashboard/* and /admin/* now show a skeleton on every page switch. Before, the group-level boundary only showed on the first load. The ID card page streams the card behind a card-shaped skeleton, and its signed URL is cached (~50 min, keyed by the card fingerprint).
+- **Event cover** goes through `next/image` optimisation with `sizes`, and is prioritised on the event page.
+- **Smaller client code:** `PageSkeleton` and the shadcn table are now server components.
+- **Indexes (migration `20261211000021_perf_indexes.sql`, not pushed):** every foreign key now has an index (11 were missing), plus term label, audit action and the public announcement feed. Apply it with `npx supabase db push` when you deploy. `test:db` checks that no foreign key is left unindexed.
+
+### Remaining cost not addressed
+Each signed-in request still calls `auth.getUser()` twice: once in the middleware, then again for the page (`getSession`, cached per request). Removing one call means trusting the JWT in one place (`getClaims()`), which is a security decision, so I didn't change it.
+

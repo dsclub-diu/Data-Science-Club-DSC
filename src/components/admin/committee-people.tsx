@@ -1,5 +1,7 @@
 "use client";
 
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { useEffect, useId, useState, useTransition } from "react";
 import { ImagePlus, Link2, Pencil, Search, Trash2, UserRoundX, X } from "lucide-react";
 import { toast } from "sonner";
@@ -10,7 +12,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { ActionResult } from "@/lib/action-result";
-import { DEPARTMENTS } from "@/lib/membership";
+import { DEPARTMENTS } from "@/lib/membership-data";
 import { uploadImage } from "@/lib/upload-image";
 
 export type CommitteePerson = {
@@ -36,7 +38,7 @@ export function PersonFieldsForm({ v, set, links = false }: { v: PersonFields; s
       <div className="flex items-center gap-3 sm:col-span-2">
         <PersonAvatar name={v.full_name} src={v.photo_url || null} className="size-14" />
         <div className="space-y-1">
-          <Label htmlFor={`${uid}-photo`} className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-input px-3 py-1.5 text-sm hover:bg-accent">
+          <Label htmlFor={`${uid}-photo`} className={cn(buttonVariants({ variant: "secondary", size: "sm" }), "cursor-pointer has-disabled:opacity-60")}>
             <ImagePlus className="size-4" aria-hidden /> {uploading ? "Uploading…" : v.photo_url ? "Change photo" : "Upload photo"} <span className="font-normal text-muted-foreground">(optional)</span>
           </Label>
           <input id={`${uid}-photo`} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={uploading}

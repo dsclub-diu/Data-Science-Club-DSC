@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { AlertTriangle, BadgeCheck, Check, ExternalLink, X } from "lucide-react";
+import { AlertTriangle, Check, ExternalLink, X } from "lucide-react";
 import { toast } from "sonner";
-import { approveAction, rejectAction, verifyPaymentAction } from "@/app/(dashboard)/dashboard/approvals/actions";
+import { approveAction, rejectAction } from "@/app/(dashboard)/dashboard/approvals/actions";
 import { PersonAvatar } from "@/components/person-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import type { ActionResult } from "@/lib/action-result";
 import { formatInstant, formatMonthYear } from "@/lib/event-format";
-import { interestLabel } from "@/lib/membership";
+import { interestLabel } from "@/lib/membership-data";
 
 export type PendingApplication = {
   id: string;
@@ -51,6 +51,7 @@ export function ApprovalList({ rows }: { rows: PendingApplication[] }) {
 function ApplicationCard({ row: r }: { row: PendingApplication }) {
   const [pending, start] = useTransition();
   const [rejectOpen, setRejectOpen] = useState(false);
+  const [approveOpen, setApproveOpen] = useState(false);
   const [reason, setReason] = useState("");
   const run = (fn: () => Promise<ActionResult>, after?: () => void) =>
     start(async () => {
@@ -125,19 +126,42 @@ function ApplicationCard({ row: r }: { row: PendingApplication }) {
           <p className="text-sm text-muted-foreground">This is your own application; another reviewer has to handle it.</p>
         ) : (
           <>
-            <Button variant="outline" disabled={pending || verified} onClick={() => run(() => verifyPaymentAction(r.id))}>
-              <BadgeCheck aria-hidden /> {verified ? "Payment verified" : "Mark payment verified"}
-            </Button>
-            <Button disabled={pending || !verified} onClick={() => run(() => approveAction(r.id))} title={verified ? undefined : "Verify the payment first"}>
+            <Button disabled={pending} onClick={() => setApproveOpen(true)}>
               <Check aria-hidden /> Approve
             </Button>
             <Button variant="destructive" disabled={pending} onClick={() => setRejectOpen(true)}>
               <X aria-hidden /> Reject
             </Button>
-            {!verified && <span className="text-xs text-muted-foreground">Approve unlocks after the payment is verified.</span>}
           </>
         )}
       </div>
+
+      <Dialog open={approveOpen} onOpenChange={(o) => { if (!pending) setApproveOpen(o); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Approve {name}?</DialogTitle>
+            <DialogDescription>
+              This marks the payment verified, approves the membership and emails the welcome message with the ID card.
+            </DialogDescription>
+          </DialogHeader>
+          <p className="rounded-xl border border-border/60 p-4 text-sm" data-testid="approve-statement">
+            I checked TrxID <span className="font-mono font-semibold">{r.bkash_trxid}</span> from{" "}
+            <span className="font-mono">{r.bkash_number}</span> for <span className="font-semibold">৳{r.fee_amount}</span> on the club&apos;s bKash statement.
+          </p>
+          {[r.duplicate_trxid && "This TrxID is also used on another application.", r.short_payment && `Short payment: the fee is ৳${r.expected_fee}.`]
+            .filter(Boolean).map((w) => (
+              <p key={String(w)} className="flex items-center gap-1.5 text-sm font-medium text-destructive" role="note">
+                <AlertTriangle className="size-4 shrink-0" aria-hidden /> {w}
+              </p>
+            ))}
+          <DialogFooter>
+            <DialogClose asChild><Button type="button" variant="outline" disabled={pending}>Cancel</Button></DialogClose>
+            <Button loading={pending} onClick={() => run(() => approveAction(r.id, r.bkash_trxid), () => setApproveOpen(false))}>
+              <Check aria-hidden /> Confirm
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={rejectOpen} onOpenChange={setRejectOpen}>
         <DialogContent>

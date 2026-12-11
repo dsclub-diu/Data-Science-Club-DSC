@@ -1,9 +1,11 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import { unstable_cache } from "next/cache";
 import { formatMonthYear } from "@/lib/event-format";
 import { enqueueEmail, PRIORITY } from "@/lib/email-queue";
 import { cardReissuedEmail, welcomeEmail } from "@/lib/email-templates";
 import { renderIdCard, type CardData } from "@/lib/id-card-render";
+import { sendNowOrQueue, type SendNowResult } from "@/lib/mail-cron";
 import { siteUrl } from "@/lib/site-url";
 import { createAdminClient } from "@/lib/supabase/server";
 
@@ -75,14 +77,46 @@ export async function ensureCard(memberId: string, { force = false } = {}): Prom
   return generate(memberId, src);
 }
 
+const SIGNED_URL_SECONDS = 3600;
+/**
+ * Signed Storage URL for one version of a card, cached for 50 minutes (the URL lives
+ * an hour). The key includes the fingerprint, so a changed card gets a new URL and the
+ * browser's cached copy of the old one is never shown. Secret key: callers pass only
+ * the signed-in member's own id.
+ */
+const signedCardUrl = unstable_cache(
+  async (memberId: string, fingerprint: string): Promise<string | null> => {
+    void fingerprint; // only part of the cache key
+    const { data, error } = await createAdminClient().storage.from(CARD_BUCKET).createSignedUrl(cardPath(memberId), SIGNED_URL_SECONDS);
+    if (error || !data?.signedUrl) return null;
+    return data.signedUrl;
+  },
+  ["id-card-signed-url"],
+  { revalidate: SIGNED_URL_SECONDS - 600 },
+);
+
+/** Make sure the member's card is current and return a URL the browser can load directly (null: no card). */
+export async function cardImageUrl(memberId: string): Promise<string | null> {
+  const src = await loadSource(memberId);
+  if (!src) return null;
+  if (!src.cardPath || src.storedFingerprint !== src.fingerprint) await generate(memberId, src);
+  return signedCardUrl(memberId, src.fingerprint);
+}
+
 const attachment = (memberId: string, code: string) => ({
   filename: `DSC-ID-${code}.png`, contentType: "image/png", bucket: CARD_BUCKET, path: cardPath(memberId),
 });
 
-/** After approval: card + welcome email with the card attached. */
-export async function issueWelcome(memberId: string): Promise<boolean> {
+export type WelcomeResult = { hasCard: boolean; email: SendNowResult | null; to: string | null; memberCode: string | null };
+
+/**
+ * After approval: draw the ID card and send the welcome email (card attached)
+ * immediately; if Gmail fails or today's limit is reached it stays queued and the
+ * cron job retries. `email` is null when the account has no email address.
+ */
+export async function issueWelcome(memberId: string): Promise<WelcomeResult> {
   const src = await loadSource(memberId);
-  if (!src) return false;
+  if (!src) return { hasCard: false, email: null, to: null, memberCode: null };
   let hasCard = true;
   try {
     await generate(memberId, src);
@@ -90,25 +124,25 @@ export async function issueWelcome(memberId: string): Promise<boolean> {
     hasCard = false;
     console.error("[id-card] generation failed:", e instanceof Error ? e.message : e);
   }
-  if (src.email) {
-    await enqueueEmail({
+  const email = src.email
+    ? await sendNowOrQueue({
       ...welcomeEmail({ name: src.data.name, memberCode: src.data.memberCode, status: src.data.status, hasCard }),
       to: src.email, kind: "welcome", priority: PRIORITY.transactional,
       attachments: hasCard ? [attachment(memberId, src.data.memberCode)] : [],
-    });
-  }
-  return hasCard;
+    })
+    : null;
+  return { hasCard, email, to: src.email, memberCode: src.data.memberCode };
 }
 
 export const RESEND_WELCOME_MINUTES = 10;
 
 export type ResendWelcomeResult =
-  | { ok: true; to: string; memberCode: string; hasCard: boolean }
+  | { ok: true; to: string; memberCode: string; hasCard: boolean; email: SendNowResult }
   | { ok: false; reason: "not_active" | "no_email" }
   | { ok: false; reason: "too_soon"; retryInMinutes: number };
 
 /**
- * Queue the welcome email again for an active member, with their current ID
+ * Send the welcome email again (immediately; queued for retry if that fails) for an active member, with their current ID
  * card attached. The card is only redrawn if its data changed; the QR/verify
  * code is never changed. At most once per RESEND_WELCOME_MINUTES per member
  * (counting the original welcome after approval). Callers check permissions.
@@ -135,12 +169,12 @@ export async function resendWelcome(memberId: string): Promise<ResendWelcomeResu
   } catch (e) {
     console.error("[id-card] card for welcome resend failed:", e instanceof Error ? e.message : e);
   }
-  await enqueueEmail({
+  const email = await sendNowOrQueue({
     ...welcomeEmail({ name: src.data.name, memberCode: src.data.memberCode, status: "active", hasCard }),
     to: src.email, kind: "welcome", priority: PRIORITY.transactional,
     attachments: hasCard ? [attachment(memberId, src.data.memberCode)] : [],
   });
-  return { ok: true, to: src.email, memberCode: src.data.memberCode, hasCard };
+  return { ok: true, to: src.email, memberCode: src.data.memberCode, hasCard, email };
 }
 
 /** Regenerate (if needed) and email the card again. */

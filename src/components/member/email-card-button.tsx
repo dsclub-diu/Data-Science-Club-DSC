@@ -11,13 +11,13 @@ export function EmailCardButton() {
   return (
     <Button
       variant="outline"
-      disabled={pending}
+      loading={pending}
       onClick={() => start(async () => {
         const r = await emailMyCard();
         if (r.ok) toast.success(r.message ?? "Sent"); else toast.error(r.message);
       })}
     >
-      <Mail aria-hidden /> {pending ? "Sending…" : "Email it to me again"}
+      {!pending && <Mail aria-hidden />} {pending ? "Sending…" : "Email it to me again"}
     </Button>
   );
 }

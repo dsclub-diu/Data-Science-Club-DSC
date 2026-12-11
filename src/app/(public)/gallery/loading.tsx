@@ -1,4 +1,4 @@
-import { PageSkeleton } from "@/components/route-states";
+import { PageSkeleton } from "@/components/page-skeleton";
 
 export default function Loading() {
   return <PageSkeleton />;

@@ -7,6 +7,7 @@ import { EventStatusBadge } from "@/components/event-card";
 import { Button } from "@/components/ui/button";
 import { eventTiming, formatEventRange } from "@/lib/event-format";
 import { getEventBySlug } from "@/lib/events";
+import { canOptimizeImage } from "@/lib/image-src";
 import { getAlbumsForEvent } from "@/lib/gallery";
 
 type Props = { params: Promise<{ slug: string }> };
@@ -37,7 +38,8 @@ export default async function EventPage({ params }: Props) {
       <article className="glass mt-4 overflow-hidden rounded-2xl">
         {event.cover_image_url && (
           // Arbitrary https URLs, so not optimised by next/image.
-          <Image src={event.cover_image_url} alt="" width={1200} height={630} unoptimized className="aspect-[1200/630] w-full object-cover" />
+          <Image src={event.cover_image_url} alt="" width={1200} height={630} priority sizes="(min-width: 768px) 736px, 100vw"
+            unoptimized={!canOptimizeImage(event.cover_image_url)} className="aspect-[1200/630] w-full object-cover" />
         )}
         <div className="p-6 md:p-8">
           <div className="flex flex-wrap items-center gap-2">

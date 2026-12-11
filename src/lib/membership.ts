@@ -5,37 +5,10 @@
  */
 import { z } from "zod";
 
-export const INTERESTS = [
-  { value: "analytics", label: "Data analytics" },
-  { value: "machine-learning", label: "Machine learning" },
-  { value: "deep-learning", label: "Deep learning" },
-  { value: "nlp", label: "NLP" },
-  { value: "computer-vision", label: "Computer vision" },
-  { value: "data-engineering", label: "Data engineering" },
-  { value: "visualization", label: "Visualization" },
-  { value: "competitions", label: "Competitions (Kaggle etc.)" },
-  { value: "research", label: "Research" },
-] as const;
-export type Interest = (typeof INTERESTS)[number]["value"];
+import { INTERESTS, normalizeBdPhone, type Interest } from "./membership-data";
+export * from "./membership-data";
+
 const INTEREST_VALUES = INTERESTS.map((i) => i.value) as [Interest, ...Interest[]];
-
-export const interestLabel = (v: string) => INTERESTS.find((i) => i.value === v)?.label ?? v;
-
-/** Suggestions only; any department can be typed. */
-export const DEPARTMENTS = [
-  "CSE", "SWE", "CIS", "MCT", "ITM", "EEE", "Civil Engineering", "Textile Engineering",
-  "Architecture", "BBA", "English", "Law", "JMC", "Pharmacy", "NFE", "Public Health",
-];
-
-export const MEMBER_STATUSES = ["pending", "active", "alumni", "suspended", "rejected"] as const;
-export type MemberStatus = (typeof MEMBER_STATUSES)[number];
-
-/** Bangladeshi mobile number -> "01XXXXXXXXX", or null if it isn't one. */
-export function normalizeBdPhone(raw: string): string | null {
-  const digits = raw.replace(/[\s\-()]/g, "");
-  const m = /^(?:\+?880|0)?(1[3-9]\d{8})$/.exec(digits);
-  return m ? `0${m[1]}` : null;
-}
 
 const bdPhone = (msg: string) =>
   z.string().trim().refine((v) => normalizeBdPhone(v) !== null, msg).transform((v) => normalizeBdPhone(v)!);
@@ -57,8 +30,9 @@ export const applicationSchema = z.object({
     }, "Pick a realistic graduation month."),
   phone: z.string().trim().refine((v) => v === "" || normalizeBdPhone(v) !== null, "Enter a Bangladeshi mobile number, e.g. 01712345678.")
     .transform((v) => (v ? normalizeBdPhone(v)! : "")),
-  university_email: z.string().trim().toLowerCase()
-    .regex(/^[a-z0-9._%+-]+@diu\.edu\.bd$/, "Use your DIU email (ends with @diu.edu.bd)."),
+  // Any valid email (format only; same pattern as the members_university_email_check constraint).
+  university_email: z.string().trim().toLowerCase().max(254, "That email is too long.")
+    .regex(/^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/, "Enter a valid email address, e.g. name@gmail.com."),
   github_linkedin: z.string().trim().max(300, "Keep it under 300 characters.")
     .refine((v) => v === "" || /^https?:\/\/\S+$/.test(v), "Paste a full link starting with https://"),
   interests: z.array(z.enum(INTEREST_VALUES)).max(INTERESTS.length),
@@ -79,10 +53,6 @@ export type ApplicationData = z.output<typeof applicationSchema>;
 export type ApplicationField = keyof ApplicationInput;
 export type FieldErrors = Partial<Record<ApplicationField, string>>;
 
-/** "2027-06" -> "2027-06-01" (members.expected_graduation is the first of the month). */
-export const monthToDate = (m: string) => `${m}-01`;
-/** "2027-06-01" -> "2027-06" */
-export const dateToMonth = (d: string | null | undefined) => (d ? d.slice(0, 7) : "");
 
 export function firstErrors(error: z.ZodError): FieldErrors {
   const out: FieldErrors = {};

@@ -1,5 +1,5 @@
 import "server-only";
-import { dailyLimit, enqueueEmails, PRIORITY, type QueuedAttachment } from "@/lib/email-queue";
+import { dailyLimit, enqueueEmails, PRIORITY, queueRow, type EnqueueInput, type QueuedAttachment } from "@/lib/email-queue";
 import { pendingDigestEmail } from "@/lib/email-templates";
 import { describeSmtpError } from "@/lib/mail-health";
 import { sendMail, type MailAttachment } from "@/lib/mailer";
@@ -50,6 +50,41 @@ export async function drainQueue(): Promise<DrainResult> {
     if (finErr) console.error(`[mail-cron] #${m.id} finish failed:`, finErr.message);
   }
   return { claimed: rows.length, sent, failed, digest };
+}
+
+export type SendNowResult =
+  | { status: "sent"; id: number }
+  | { status: "queued"; id: number; reason: "daily_limit" | "send_failed"; error?: string };
+
+/**
+ * Send one email right away (secret key, server side; callers check
+ * permissions), recorded in email_queue like any other mail so the daily limit,
+ * the admin's delivery stats and the resend rate check all see it. If Gmail
+ * fails or today's limit is used up, the row stays pending and the cron job
+ * retries it (finish_email: after 5, then 30 minutes; three attempts).
+ */
+export async function sendNowOrQueue(item: EnqueueInput): Promise<SendNowResult> {
+  const admin = createAdminClient();
+  const { data: sentToday, error: qErr } = await admin.rpc("email_sent_today");
+  const underLimit = !qErr && Number(sentToday ?? 0) < dailyLimit();
+  const { data, error } = await admin.from("email_queue")
+    .insert({ ...queueRow(item), ...(underLimit ? { status: "sending", attempts: 1, locked_at: new Date().toISOString() } : {}) })
+    .select("id").single();
+  if (error || !data) throw new Error(`[mail] couldn't record the email: ${error?.message ?? "no row"}`);
+  const id = Number(data.id);
+  if (!underLimit) return { status: "queued", id, reason: "daily_limit" };
+
+  let err: string | null = null;
+  try {
+    const attachments = await loadAttachments(admin, item.attachments ?? []);
+    await sendMail({ to: item.to, subject: item.subject, html: item.html, text: item.text ?? undefined, attachments });
+  } catch (e) {
+    err = describeSmtpError(e);
+    console.error(`[mail] immediate send #${id} failed (queued for retry):`, err);
+  }
+  const { error: finErr } = await admin.rpc("finish_email", { p_id: id, p_error: err });
+  if (finErr) console.error(`[mail] #${id} finish failed:`, finErr.message);
+  return err ? { status: "queued", id, reason: "send_failed", error: err } : { status: "sent", id };
 }
 
 async function loadAttachments(admin: ReturnType<typeof createAdminClient>, list: QueuedAttachment[]): Promise<MailAttachment[]> {

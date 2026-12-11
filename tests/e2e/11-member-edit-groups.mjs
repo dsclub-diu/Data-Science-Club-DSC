@@ -64,9 +64,9 @@ await shot(tre, "s11-group-detail-light");
 let al = await page(8); await go(al, `/dashboard/groups/${gid}`); t = await text(al);
 ok("alumni sees group, no join, no Discord", t.includes("Database Systems") && !(await hasBtn(al, "Join group")) && !t.includes("Open Discord") && t.includes("Only active members can join"));
 let nm = await page(3); await go(nm, "/dashboard/groups");
-ok(`non-member: no groups page (${nm.url()})`, nm.url().includes("/join"));
+ok(`non-member: no groups page (${nm.url()})`, new URL(nm.url()).pathname === "/");
 const nf = async (pp, path) => { await go(pp, path); return (await text(pp, "body")).includes("Page not found"); }; // streamed (loading.tsx) -> not-found UI, 200 + noindex
-await go(nm, `/dashboard/groups/${gid}`); ok(`non-member: no group detail (${nm.url()})`, nm.url().includes("/join"));
+await go(nm, `/dashboard/groups/${gid}`); ok(`non-member: no group detail (${nm.url()})`, new URL(nm.url()).pathname === "/");
 
 // search + my groups
 await go(tre, "/dashboard/groups?q=CSE+311"); ok("search by code", (await text(tre)).includes("Database Systems"));

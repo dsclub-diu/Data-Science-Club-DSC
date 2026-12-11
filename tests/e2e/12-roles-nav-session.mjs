@@ -19,10 +19,10 @@ await sql(`insert into announcements (title, body, audience, created_by) values 
 
 const PUBLIC3 = ["Committee=/committee", "Events=/events", "Gallery=/gallery"];
 const ROLES = [
-  { who: null, name: "visitor", last: "Join=/join", cta: "Join the club", dash: false },
-  { who: 3, name: "signed-in, not applied", last: "Join=/join", cta: "Join the club", dash: false },
-  { who: 6, name: "rejected", last: "Join=/join", cta: "Join the club", dash: false },
-  { who: 12, name: "suspended", last: "Join=/join", cta: "Join the club", dash: false },
+  { who: null, name: "visitor", last: "Join Us=/join", cta: "Join Us", dash: false },
+  { who: 3, name: "signed-in, not applied", last: "Join Us=/join", cta: "Join Us", dash: false },
+  { who: 6, name: "rejected", last: "Join Us=/join", cta: "Join Us", dash: false },
+  { who: 12, name: "suspended", last: "Join Us=/join", cta: "Join Us", dash: false },
   { who: 4, name: "pending", last: "Dashboard=/dashboard", cta: "View application", dash: true,
     side: ["Member: Overview"] },
   { who: 7, name: "member", last: "Dashboard=/dashboard", cta: "Dashboard", dash: true,
@@ -47,17 +47,18 @@ for (const r of ROLES) {
   const hero = await p.$eval("main section a", (a) => [a.textContent.trim(), new URL(a.href).pathname]);
   ok(`${r.name}: home hero CTA "${hero[0]}"`, hero[0].startsWith(r.cta) && hero[1] === (r.dash ? "/dashboard" : "/join"));
   const joinCta = await p.$eval("#join-h", (h) => h.parentElement.querySelector("a").textContent.trim());
-  ok(`${r.name}: home join section "${joinCta}"`, r.dash ? joinCta === r.cta : joinCta === "Apply for membership");
+  ok(`${r.name}: home join section "${joinCta}"`, joinCta === r.cta);
   ok(`${r.name}: no side nav on public pages`, !(await p.$("aside nav")) && (await go(p, "/events"), !(await p.$("aside nav"))));
   if (r.who) {
     await p.click('button[aria-label="Account menu"]'); await sleep(300);
     const menu = await p.$$eval("[role=menuitem]", (els) => els.map((e) => e.textContent.trim()));
-    ok(`${r.name}: avatar menu ${r.dash ? "has Dashboard" : "has Join, no Dashboard"}`, r.dash ? menu.includes("Dashboard") : menu.includes("Join the club") && !menu.includes("Dashboard"));
+    ok(`${r.name}: avatar menu ${r.dash ? "has Dashboard" : "has Join, no Dashboard"}`, r.dash ? menu.includes("Dashboard") : menu.includes("Join Us") && !menu.includes("Dashboard"));
     await p.keyboard.press("Escape");
   }
   await go(p, "/dashboard");
   if (!r.dash) {
-    ok(`${r.name}: /dashboard -> ${r.who ? "/join" : "sign in"} (${path(p)})`, path(p).startsWith("/join"));
+    // Never auto-redirected to /join: visitors get home + sign-in prompt (next kept), signed-in non-members home.
+    ok(`${r.name}: /dashboard -> home${r.who ? "" : " + sign in"} (${path(p)})`, r.who ? path(p) === "/" : path(p) === `/?next=${encodeURIComponent("/dashboard")}`);
   } else {
     const sn = await sideNav(p);
     ok(`${r.name}: side nav ${JSON.stringify(sn)}`, JSON.stringify(sn) === JSON.stringify(r.side));
@@ -77,8 +78,24 @@ await guard(11, "/dashboard/email", "/dashboard?denied=1", "treasurer");
 await guard(2, "/admin/super-admins", "/dashboard?denied=1", "GS");
 await guard(2, "/admin/settings", "/dashboard?denied=1", "GS");
 await guard(1, "/dashboard/id-card", "/dashboard?denied=1", "super admin without card");
-await guard(3, "/admin/members", "/join", "not applied");
-await guard(null, "/admin/members", "/join?next=", "visitor");
+{ // non-members are never auto-redirected to /join
+  const exact = async (who, url, want, label) => { const q = await page(who); await go(q, url); ok(`${label}: ${url} -> ${path(q)}`, path(q) === want); await close(q); };
+  await exact(3, "/admin/members", "/", "not applied");
+  await exact(null, "/admin/members", `/?next=${encodeURIComponent("/admin/members")}`, "visitor");
+}
+// Active page: navbar (nested routes too) and side nav set aria-current="page"
+{
+  const q = await page(7);
+  await go(q, "/committee");
+  ok("navbar: /committee link is current", (await q.$$eval('header[data-navbar] a[aria-current="page"]', (as) => as.map((a) => new URL(a.href).pathname))).join() === "/committee");
+  await go(q, "/events");
+  const slug = "nav-active-check";
+  await sql(`insert into events (slug, title, starts_at, ends_at, status) values ($1, 'Nav check', now() + interval '1 day', now() + interval '2 days', 'published')`, [slug]);
+  { await go(q, `/events/${slug}`); ok("navbar: nested /events/<slug> keeps Events current", (await q.$$eval('header[data-navbar] a[aria-current="page"]', (as) => as.map((a) => new URL(a.href).pathname))).join() === "/events"); }
+  await go(q, "/dashboard/profile");
+  ok("side nav: Profile is current", (await q.$$eval('aside nav a[aria-current="page"]', (as) => as.map((a) => a.textContent.trim()))).join() === "Profile");
+  await close(q);
+}
 await guard(7, "/dashboard/groups", "/dashboard/groups", "member allowed");
 await guard(1, "/admin/super-admins", "/admin/super-admins", "super admin allowed");
 // old URLs

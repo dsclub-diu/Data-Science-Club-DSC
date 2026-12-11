@@ -9,7 +9,7 @@ export default function Page() {
         <h2>What we store</h2>
         <ul>
           <li><strong>From Google sign-in:</strong> your name, email address and profile photo. We never see your Google password.</li>
-          <li><strong>From the membership form:</strong> student ID, department, batch, expected graduation, university email, phone number, interests and, if you add them, a photo and a LinkedIn/GitHub link.</li>
+          <li><strong>From the membership form:</strong> student ID, department, batch, expected graduation, email, phone number, interests and, if you add them, a photo and a LinkedIn/GitHub link.</li>
           <li><strong>Payment proof:</strong> the bKash number you paid from, the bKash transaction ID (TrxID) and the fee amount. We never ask for your bKash PIN.</li>
           <li><strong>Membership records:</strong> your member code, status (pending, active, alumni, suspended), who approved you and when, and your ID card.</li>
           <li><strong>Club activity:</strong> committee positions, announcements and resources you post, study groups you join, and emails we send you.</li>

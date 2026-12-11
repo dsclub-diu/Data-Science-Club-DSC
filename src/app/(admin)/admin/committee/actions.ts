@@ -1,9 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { revalidatePublic } from "@/lib/public-cache";
 import { z } from "zod";
 import { assertPermission } from "@/lib/auth";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
+import { avatarPath, deleteUnusedAvatar } from "@/lib/avatar-server";
+import { ensureCard } from "@/lib/id-card-server";
 import { createClient } from "@/lib/supabase/server";
 
 /**
@@ -40,6 +43,7 @@ export type TermInput = z.input<typeof termSchema>;
 const ok = (message: string): ActionResult => {
   revalidatePath("/admin/committee");
   revalidatePath("/committee");
+  revalidatePublic("committee", "home");
   return { ok: true, message };
 };
 
@@ -144,6 +148,29 @@ export async function linkPerson(personId: string, profileId: string): Promise<A
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("link_committee_person", { p_person: personId, p_profile: profileId });
   if (error) return { ok: false, message: friendlyDbError(error) };
-  const n = Number(data ?? 0);
-  return ok(`Linked. ${n} term${n === 1 ? "" : "s"} moved to the account.`);
+  const r = (data ?? {}) as { terms_moved?: number; photo?: "applied" | "pending" | "none"; replaced_pending_photo?: string | null };
+  await deleteUnusedAvatar(r.replaced_pending_photo);
+  if (r.photo === "applied") await ensureCard(profileId).catch(() => false);
+  const n = Number(r.terms_moved ?? 0);
+  const photo = r.photo === "applied" ? " Their club photo is now their profile photo."
+    : r.photo === "pending" ? " They already have a photo, so they'll be asked which one to keep the next time they sign in." : "";
+  return ok(`Linked. ${n} term${n === 1 ? "" : "s"} moved to the account.${photo}`);
+}
+
+/**
+ * Change (or with null, reset to their Google photo) a committee member's photo.
+ * committee.manage; the upload goes to avatars/committee/. set_profile_photo
+ * re-checks that they hold a committee term and audit-logs it.
+ */
+export async function setCommitteeMemberPhoto(profileId: string, url: string | null): Promise<ActionResult> {
+  await assertPermission("committee.manage");
+  if (!z.guid().safeParse(profileId).success) return { ok: false, message: "Unknown person." };
+  if (url !== null && !avatarPath(url)?.startsWith("committee/")) return { ok: false, message: "Upload the photo here first." };
+  const supabase = await createClient();
+  const { data: replaced, error } = await supabase.rpc("set_profile_photo", { p_profile: profileId, p_url: url });
+  if (error) return { ok: false, message: friendlyDbError(error) };
+  await deleteUnusedAvatar(replaced as string | null);
+  await ensureCard(profileId).catch(() => false); // ID card shows the new photo
+  revalidatePath("/", "layout");
+  return ok(url ? "Photo updated." : "Photo reset to their Google photo.");
 }

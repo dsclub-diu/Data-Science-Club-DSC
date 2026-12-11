@@ -1,17 +1,10 @@
 /** Profile form (shared by /dashboard/profile and its server action). */
 import { z } from "zod";
-import { INTERESTS, normalizeBdPhone, type Interest } from "@/lib/membership";
+import { INTERESTS, normalizeBdPhone, type Interest } from "@/lib/membership-data";
+export * from "./profile-data";
 
 const INTEREST_VALUES = INTERESTS.map((i) => i.value) as [Interest, ...Interest[]];
 
-export const VISIBILITY = [
-  { key: "show_department", label: "Department", hint: "Shown by default." },
-  { key: "show_batch", label: "Batch", hint: "Shown by default." },
-  { key: "show_email", label: "Email address", hint: "Your Google sign-in email." },
-  { key: "show_linkedin", label: "GitHub / LinkedIn link", hint: "From your membership details." },
-  { key: "show_phone", label: "Phone number", hint: "Think twice: this is public." },
-] as const;
-export type VisibilityKey = (typeof VISIBILITY)[number]["key"];
 
 export const profileSchema = z.object({
   full_name: z.string().trim().transform((v) => v.replace(/\s+/g, " "))
@@ -31,4 +24,3 @@ export const profileSchema = z.object({
 export type ProfileInput = z.input<typeof profileSchema>;
 export type ProfileData = z.output<typeof profileSchema>;
 
-export const AVATAR_MAX_PX = 512;

@@ -1,6 +1,5 @@
 "use client";
 
-import { createClient } from "@/lib/supabase/client";
 
 /**
  * Resize an image in the browser (long edge ≤ maxPx, JPEG) and upload it to a
@@ -17,6 +16,8 @@ export async function uploadImage(file: File, bucket: "gallery" | "event-covers"
   bitmap.close();
   const blob = await new Promise<Blob>((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error("Couldn't process the image."))), "image/jpeg", 0.86));
   const path = `${folder}/${crypto.randomUUID()}.jpg`;
+  // Loaded on first upload, so pages with an uploader don't ship the Supabase client up front.
+  const { createClient } = await import("@/lib/supabase/client");
   const supabase = createClient();
   const { error } = await supabase.storage.from(bucket).upload(path, blob, { contentType: "image/jpeg", cacheControl: "31536000", upsert: false });
   if (error) throw new Error(`Upload failed: ${error.message}`);

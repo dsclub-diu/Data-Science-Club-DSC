@@ -20,7 +20,11 @@ export type Profile = {
   id: string;
   email: string | null;
   full_name: string | null;
+  /** The photo shown everywhere: the uploaded one if any, else the Google photo (derived, migration 023). */
   avatar_url: string | null;
+  /** Uploaded photo (current committee members only) and a club photo awaiting the person's choice. */
+  custom_avatar_url: string | null;
+  pending_avatar_url: string | null;
   student_id: string | null;
   department: string | null;
   batch: string | null;
@@ -39,6 +43,11 @@ export type Profile = {
   updated_at: string;
 };
 
+/** Exactly the Profile fields (no select *). */
+const PROFILE_COLUMNS =
+  "id, email, full_name, avatar_url, custom_avatar_url, pending_avatar_url, student_id, department, batch, phone, member_since, is_super_admin, " +
+  "show_department, show_batch, show_email, show_linkedin, show_phone, email_opt_out, created_at, updated_at";
+
 /**
  * Current user, profile and permissions. Cached per request, so layouts,
  * pages and the navbar can all call it without extra round trips.
@@ -51,7 +60,7 @@ export const getSession = cache(async () => {
   if (!user) return { user: null, profile: null, access: NO_ACCESS };
 
   const [{ data: profile }, { data: rawAccess }] = await Promise.all([
-    supabase.from("profiles").select("*").eq("id", user.id).single<Profile>(),
+    supabase.from("profiles").select(PROFILE_COLUMNS).eq("id", user.id).single<Profile>(),
     supabase.rpc("my_access"),
   ]);
   return { user, profile, access: parseAccess(rawAccess) };
@@ -66,7 +75,7 @@ type SignedIn = {
 /** Server-side guard: signed in only. */
 export async function requireUser(): Promise<SignedIn> {
   const session = await getSession();
-  if (!session.user) redirect("/join");
+  if (!session.user) redirect("/?signin=1");
   return session as SignedIn;
 }
 

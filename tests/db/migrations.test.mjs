@@ -314,13 +314,15 @@ const applyM = (u, o = {}) => as(u, () => q(
 const s1 = (await applyM(mk.m1, { trx: "TRX0000001" }))[0];
 ok("applicant inserts own row as pending; verify_code generated", s1.id === mk.m1 && s1.status === "pending" && /^[A-Z0-9]{16}$/.test(s1.verify_code) && s1.member_code === null);
 await throws("second row for same profile blocked", () => applyM(mk.m1, { sid: "221-15-0101" }), /duplicate key/);
-await throws("non-DIU email rejected", () => applyM(mk.m2, { email: "x@gmail.com" }), /check/);
+await throws("malformed email rejected (022)", () => applyM(mk.m2, { email: "x@gmail" }), /check/);
+await throws("email without @ rejected (022)", () => applyM(mk.m2, { email: "x.gmail.com" }), /check/);
 await throws("bad bKash number rejected", () => applyM(mk.m2, { bkash: "0123" }), /check/);
 await throws("lowercase/short TrxID rejected", () => applyM(mk.m2, { trx: "abc" }), /check/);
 await throws("graduation not first of month rejected", () => applyM(mk.m2, { grad: "2027-05-15" }), /check/);
 await throws("can't insert status/member_code", () => as(mk.m2, () => q(`insert into members (student_id, department, batch, expected_graduation, university_email, bkash_number, bkash_trxid, fee_amount, status) values ('221-15-7777','CSE','61','2028-01-01','a@diu.edu.bd','01712345678','ZZZ1234567',205,'active')`)), /permission denied/);
 await throws("anon can't apply", () => applyM(null), /permission denied/);
-await applyM(mk.m2, { trx: "TRX0000001", fee: 100 });         // duplicate TrxID + short payment
+await applyM(mk.m2, { trx: "TRX0000001", fee: 100, email: "M2.Person@Gmail.com" }); // duplicate TrxID + short payment; any email provider (022)
+ok("022: non-DIU email accepted", (await q(`select university_email from members where id=$1`, [mk.m2]))[0].university_email === "M2.Person@Gmail.com");
 await applyM(mk.m3, { trx: "TRX0000003", grad: nextMonth(-2) }); // already graduated -> alumni on approval
 ok("applicant sees only own row", (await as(mk.m1, () => q(`select id from members`))).length === 1);
 ok("non-member sees nothing", (await as(b, () => q(`select id from members`))).length === 0);
@@ -443,10 +445,11 @@ await throws("member can't upload a card", () => as(mk.m1, () => q(`insert into 
   ok("own opt-out", (await as(c, () => q(`update profiles set email_opt_out=true where id=$1 returning email_opt_out`, [c])))[0].email_opt_out === true);
   await q(`update profiles set show_department=true, show_email=false, show_phone=false, show_linkedin=false, email_opt_out=false where id=$1`, [c]);
   // avatars bucket
-  ok("upload own avatar", (await as(b, () => q(`insert into storage.objects (bucket_id, name) values ('avatars', $1) returning name`, [`${b}/a.webp`]))).length === 1);
-  await throws("can't upload into someone else's folder", () => as(b, () => q(`insert into storage.objects (bucket_id, name) values ('avatars', $1)`, [`${c}/a.webp`])), /row-level security/);
+  ok("committee member uploads own avatar (023)", (await as(c, () => q(`insert into storage.objects (bucket_id, name) values ('avatars', $1) returning name`, [`${c}/a.webp`]))).length === 1);
+  await throws("general member can't upload a photo (023)", () => as(b, () => q(`insert into storage.objects (bucket_id, name) values ('avatars', $1)`, [`${b}/a.webp`])), /row-level security/);
+  await throws("can't upload into someone else's folder", () => as(b, () => q(`insert into storage.objects (bucket_id, name) values ('avatars', $1)`, [`${c}/b.webp`])), /row-level security/);
   await throws("anon can't upload", () => as(null, () => q(`insert into storage.objects (bucket_id, name) values ('avatars', 'x/a.webp')`)), /row-level security|permission/);
-  ok("can't delete someone else's avatar", (await as(c, () => q(`delete from storage.objects where bucket_id='avatars' and name=$1 returning name`, [`${b}/a.webp`]))).length === 0);
+  ok("can't delete someone else's avatar", (await as(b, () => q(`delete from storage.objects where bucket_id='avatars' and name=$1 returning name`, [`${c}/a.webp`]))).length === 0);
 }
 
 // --- committee tree (migration 010)
@@ -804,15 +807,147 @@ await throws("member can't upload a card", () => as(mk.m1, () => q(`insert into 
   await throws("020: manager can't link a tier 1 term (super admin only)", () => asC(`select link_committee_person($1,$2)`, [rahim, e]), /Only a super admin/);
   await throws("020: manager can't link onto own account", () => asC(`select link_committee_person($1,$2)`, [lone, c]), /your own account/);
   ok("020: failed link changes nothing", (await q(`select count(*)::int n from committee_terms where committee_person_id=$1`, [rahim]))[0].n === 2);
-  ok("020: manager links a non-tier-1/2 person", (await asC(`select link_committee_person($1,$2) n`, [lone, e]))[0].n === 1);
+  ok("020: manager links a non-tier-1/2 person", (await asC(`select link_committee_person($1,$2) n`, [lone, e]))[0].n.terms_moved === 1);
   ok("020: ...terms moved, person removed", (await q(`select count(*)::int n from committee_terms where id=$1 and member_id=$2 and committee_person_id is null`, [cur, e]))[0].n === 1
     && (await q(`select count(*)::int n from committee_people where id=$1`, [lone]))[0].n === 0);
   const lk = await q(`select actor_id, new_data from audit_log where action='committee_people.link' and target_id=$1`, [lone]);
   ok("020: link audit-logged with the person snapshot", lk.length === 1 && lk[0].actor_id === c && lk[0].new_data.profile_id === e && lk[0].new_data.terms_moved === 1 && lk[0].new_data.person.full_name === "No Term Yet");
-  ok("020: super admin links the President", (await as(sam, () => q(`select link_committee_person($1,$2) n`, [rahim, e])))[0].n === 2);
+  ok("020: super admin links the President", (await as(sam, () => q(`select link_committee_person($1,$2) n`, [rahim, e])))[0].n.terms_moved === 2);
   ok("020: past tree now shows the account's name", (await as(null, () => q(`select full_name from committee_by_term('2023-24')`))).some((r) => r.full_name === "erin"));
   await q(`delete from committee_terms where id in ($1,$2)`, [pres, cur]);
   await q(`delete from committee_terms where member_id=$1 and term_label='2023-24'`, [e]);
+}
+
+// --- 022: one-click approval (verify + approve in one transaction)
+{
+  const u = {};
+  for (const n of ["oc1", "oc2", "oc3"]) u[n] = (await q(`insert into auth.users (email, raw_user_meta_data) values ($1, $2) returning id`, [`${n}@x.test`, { full_name: n }]))[0].id;
+  await applyM(u.oc1, { trx: "ONECLICK01", email: "oc1@outlook.com" });
+  await applyM(u.oc2, { trx: "ONECLICK02" });
+  await applyM(u.oc3, { trx: "ONECLICK03" });
+  const audits = async (id, action) => (await q(`select count(*)::int n from audit_log where action=$2 and target_id=$1`, [id, action]))[0].n;
+  await throws("022: non-reviewer can't one-click approve", () => as(b, () => q(`select verify_and_approve_member($1, 'ONECLICK01')`, [u.oc1])), /Not allowed/);
+  await throws("022: anon can't call it", () => as(null, () => q(`select verify_and_approve_member($1, 'ONECLICK01')`, [u.oc1])), /permission denied/);
+  await throws("022: can't approve own application", () => as(c, () => q(`select verify_and_approve_member($1, 'TRX00000CC')`, [c])), /own/);
+  await throws("022: TrxID changed since the reviewer looked -> refused", () => as(c, () => q(`select verify_and_approve_member($1, 'ONECLICK99')`, [u.oc1])), /payment details changed/);
+  ok("022: refused call left it unverified + pending", (await q(`select status, payment_verified_at from members where id=$1`, [u.oc1]))[0].payment_verified_at === null);
+  const code = (await as(c, () => q(`select verify_and_approve_member($1, ' oneclick01 ') as c`, [u.oc1])))[0].c;
+  const r = (await q(`select status, member_code, payment_verified_by, payment_verified_at, approved_by from members where id=$1`, [u.oc1]))[0];
+  ok(`022: one call verifies + approves (${code})`, /^DSC-\d{4}-\d{4}$/.test(code) && r.member_code === code && r.status === "active"
+    && r.payment_verified_by === c && r.payment_verified_at !== null && r.approved_by === c);
+  ok("022: both actions audited", (await audits(u.oc1, "members.verify_payment")) === 1 && (await audits(u.oc1, "members.approve")) === 1);
+  await throws("022: not pending any more", () => as(c, () => q(`select verify_and_approve_member($1, 'ONECLICK01')`, [u.oc1])), /Only pending/);
+  // Already verified the old way: approve doesn't verify (or audit) it twice.
+  await as(c, () => q(`select verify_payment($1)`, [u.oc2]));
+  await as(c, () => q(`select verify_and_approve_member($1, 'ONECLICK02')`, [u.oc2]));
+  ok("022: previously verified -> approved, verification not repeated", (await audits(u.oc2, "members.verify_payment")) === 1
+    && (await audits(u.oc2, "members.approve")) === 1 && (await q(`select status from members where id=$1`, [u.oc2]))[0].status === "active");
+  // Old two-step path still works.
+  await as(c, () => q(`select verify_payment($1)`, [u.oc3]));
+  ok("022: old verify_payment + approve_member still work", /^DSC-/.test((await as(c, () => q(`select approve_member($1) as c`, [u.oc3])))[0].c));
+}
+
+// --- 023: photo rules, roles in the member directory, linking with photos
+{
+  const SB = "https://proj.supabase.co/storage/v1/object/public/avatars";
+  const G = (n) => `https://lh3.googleusercontent.com/a/${n}`;
+  const mkUser = async (n, pic) => (await q(`insert into auth.users (email, raw_user_meta_data) values ($1, $2) returning id`,
+    [`${n}@x.test`, pic ? { full_name: n, picture: pic } : { full_name: n }]))[0].id;
+  const prof = async (id) => (await q(`select avatar_url, google_avatar_url, custom_avatar_url, pending_avatar_url from profiles where id=$1`, [id]))[0];
+  const memberPhoto = async (id) => (await q(`select photo_url from members where id=$1`, [id]))[0].photo_url;
+  const audits = async (id, action) => (await q(`select count(*)::int n from audit_log where action=$2 and target_id=$1`, [id, action]))[0].n;
+
+  // General member: always the Google photo
+  const gen = await mkUser("ph_gen", G("gen"));
+  ok("023: new account uses its Google photo", (await prof(gen)).avatar_url === G("gen") && (await prof(gen)).google_avatar_url === G("gen"));
+  await applyM(gen, { trx: "PHOTO00001" });
+  ok("023: membership photo = Google photo", (await memberPhoto(gen)) === G("gen"));
+  await q(`update auth.users set raw_user_meta_data = $2 where id=$1`, [gen, { full_name: "ph_gen", picture: G("gen2") }]);
+  ok("023: a new Google photo at sign-in flows to profile + membership", (await prof(gen)).avatar_url === G("gen2") && (await memberPhoto(gen)) === G("gen2"));
+  await throws("023: general member can't set a photo", () => as(gen, () => q(`select set_profile_photo($1, $2)`, [gen, `${SB}/${gen}/me.jpg`])), /Only current committee members/);
+  await throws("023: avatar_url can't be written directly", () => as(gen, () => q(`update profiles set avatar_url=$2 where id=$1`, [gen, `${SB}/${gen}/me.jpg`])), /permission denied/);
+  await throws("023: members.photo_url can't override it", async () => {
+    await as(gen, () => q(`update members set photo_url=$2 where id=$1`, [gen, "https://example.com/x.jpg"]));
+    if ((await memberPhoto(gen)) !== G("gen2")) return; throw new Error("ignored (photo stays the Google one)");
+  }, /ignored/);
+
+  // Current committee member: may upload and change their own
+  const ec = await mkUser("ph_ec", G("ec"));
+  await applyM(ec, { trx: "PHOTO00002" });
+  await term(ec, "Joint Secretary");
+  ok("023: committee member uploads to own folder", (await as(ec, () => q(`insert into storage.objects (bucket_id, name) values ('avatars', $1) returning name`, [`${ec}/me.jpg`]))).length === 1);
+  ok("023: sets own photo (nothing replaced)", (await as(ec, () => q(`select set_profile_photo($1, $2) r`, [ec, `${SB}/${ec}/me.jpg`])))[0].r === null);
+  ok("023: custom photo on profile + membership (ID card/admin list)", (await prof(ec)).avatar_url === `${SB}/${ec}/me.jpg` && (await memberPhoto(ec)) === `${SB}/${ec}/me.jpg`);
+  await throws("023: only the club's uploads", () => as(ec, () => q(`select set_profile_photo($1, $2)`, [ec, "https://evil.example/x.jpg"])), /club's uploads/);
+  await throws("023: not someone else's folder", () => as(ec, () => q(`select set_profile_photo($1, $2)`, [ec, `${SB}/${gen}/x.jpg`])), /club's uploads/);
+  await throws("023: non-manager can't change another committee member's photo", () => as(b, () => q(`select set_profile_photo($1, $2)`, [ec, `${SB}/committee/x.jpg`])), /Only current committee members/);
+  ok("023: committee.manage changes a committee member's photo (returns the replaced one)",
+    (await as(c, () => q(`select set_profile_photo($1, $2) r`, [ec, `${SB}/committee/ec.jpg`])))[0].r === `${SB}/${ec}/me.jpg`
+    && (await prof(ec)).avatar_url === `${SB}/committee/ec.jpg`);
+  await throws("023: ...but not a general member's", () => as(c, () => q(`select set_profile_photo($1, $2)`, [gen, `${SB}/committee/g.jpg`])), /Only current committee members/);
+  ok("023: photo changes audit-logged", (await audits(ec, "profiles.photo")) === 2);
+
+  // Roles in the member directory
+  const dir = async (args = "") => as(c, () => q(`select * from member_directory(p_limit => 500${args})`));
+  const byId = (rows, id) => rows.find((r) => r.id === id);
+  let rows = await dir(", p_role => 'committee'");
+  ok("023: Committee filter = current position holders", rows.some((r) => r.id === ec) && !rows.some((r) => r.id === gen)
+    && byId(rows, ec).position_name === "Joint Secretary" && typeof byId(rows, ec).position_tier === "number");
+  rows = await dir(", p_sort => 'role'");
+  ok("023: role sort puts current committee first", rows[0].position_name !== null && rows.findIndex((r) => r.id === ec) < rows.findIndex((r) => r.id === gen));
+  const counts = Object.fromEntries((await as(c, () => q(`select * from member_status_counts()`))).map((r) => [r.status, Number(r.n)]));
+  ok(`023: counts include committee (${counts.committee})`, counts.committee >= 1);
+  await q(`update committee_terms set start_date='2020-01-01', end_date='2020-12-31' where member_id=$1`, [ec]);
+  rows = await dir();
+  ok("023: past term -> Past EC", byId(rows, ec).past_ec === true && byId(rows, ec).position_name === null && byId(rows, gen).past_ec === false);
+  await throws("023: past committee member can't change own photo any more", () => as(ec, () => q(`select set_profile_photo($1, null)`, [ec])), /Only current committee members/);
+  await throws("023: ...nor upload", () => as(ec, () => q(`insert into storage.objects (bucket_id, name) values ('avatars', $1)`, [`${ec}/new.jpg`])), /row-level security/);
+  ok("023: super admin flag in the directory", byId(rows, gen).is_super_admin === false);
+
+  // Linking a name-only person: photo applied or offered
+  const person = async (name, photo) => {
+    const id = (await q(`insert into committee_people (full_name, photo_url) values ($1, $2) returning id`, [name, photo]))[0].id;
+    await q(`insert into committee_terms (committee_person_id, position_id, term_label) values ($1, $2, '2026-27')`, [id, pos["Joint Secretary"]]);
+    return id;
+  };
+  const bare = await mkUser("ph_bare");
+  ok("023: account without a Google photo has none", (await prof(bare)).avatar_url === null);
+  const p1 = await person("Bare Person", `${SB}/committee/bare.jpg`);
+  const r1 = (await as(c, () => q(`select link_committee_person($1, $2) r`, [p1, bare])))[0].r;
+  ok(`023: no photo on the account -> club photo used (${JSON.stringify(r1)})`, r1.photo === "applied" && r1.terms_moved === 1 && (await prof(bare)).avatar_url === `${SB}/committee/bare.jpg`);
+  ok("023: name-only record removed", (await q(`select count(*)::int n from committee_people where id=$1`, [p1]))[0].n === 0);
+
+  const has = await mkUser("ph_has", G("has"));
+  const p2 = await person("Has Photo", `${SB}/committee/club1.jpg`);
+  const r2 = (await as(c, () => q(`select link_committee_person($1, $2) r`, [p2, has])))[0].r;
+  const ph = await prof(has);
+  ok(`023: account has a photo -> kept, club photo pending (${JSON.stringify(r2)})`, r2.photo === "pending" && ph.avatar_url === G("has") && ph.pending_avatar_url === `${SB}/committee/club1.jpg`);
+  ok("023: link audit records the photo outcome", (await q(`select new_data from audit_log where action='committee_people.link' and target_id=$1`, [p2]))[0].new_data.photo === "pending");
+  await throws("023: only the person chooses", () => as(c, () => q(`select resolve_photo_choice(true)`)), /no photo choice/);
+  ok("023: 'Use the club's photo' -> avatar = club photo, nothing to delete (was Google)",
+    (await as(has, () => q(`select resolve_photo_choice(true) r`)))[0].r === null && (await prof(has)).avatar_url === `${SB}/committee/club1.jpg` && (await prof(has)).pending_avatar_url === null);
+  const p3 = await person("Has Photo Again", `${SB}/committee/club2.jpg`);
+  await as(c, () => q(`select link_committee_person($1, $2)`, [p3, has]));
+  ok("023: 'Keep mine' -> unchanged, the club photo is returned for deletion",
+    (await as(has, () => q(`select resolve_photo_choice(false) r`)))[0].r === `${SB}/committee/club2.jpg` && (await prof(has)).avatar_url === `${SB}/committee/club1.jpg`);
+  ok("023: choices audit-logged", (await audits(has, "profiles.photo_choice")) === 2);
+  await throws("023: one-time: nothing left to choose", () => as(has, () => q(`select resolve_photo_choice(true)`)), /no photo choice/);
+  await q(`delete from committee_terms where member_id = any($1)`, [[ec, bare, has]]);
+}
+
+// --- 021: every single-column foreign key has an index; filter indexes exist
+{
+  const unindexed = (await q(`
+    select c.conrelid::regclass::text || '.' || a.attname as col
+    from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+    where c.contype = 'f' and c.connamespace = 'public'::regnamespace and array_length(c.conkey, 1) = 1
+      and not exists (select 1 from pg_index i where i.indrelid = c.conrelid and i.indkey[0] = c.conkey[1])`)).map((r) => r.col);
+  ok(`021: no unindexed foreign keys (${unindexed.join(", ") || "none"})`, unindexed.length === 0);
+  const names = (await q(`select indexname from pg_indexes where schemaname = 'public'`)).map((r) => r.indexname);
+  ok("021: filter indexes (term label, audit action, public announcements)",
+    ["committee_terms_label_idx", "audit_log_action_created_idx", "announcements_public_feed_idx"].every((n) => names.includes(n)));
+  const plan = (await q(`explain select * from committee_terms where term_label = '2026-27'`)).map((r) => r["QUERY PLAN"]).join(" ");
+  ok(`021: term label lookup can use its index (${plan.slice(0, 60)})`, /committee_terms_label_idx/.test(plan));
 }
 
 // --- Inactive position grants nothing

@@ -1,7 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
-import { renderMarkdown } from "@/lib/markdown";
+import { useEffect, useId, useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 
 /** Markdown textarea with a live preview: side by side on wide screens, tabs on narrow ones. */
@@ -10,7 +9,14 @@ export function MarkdownField({ label, value, onChange, previewTitle, rows = 12,
 }) {
   const id = useId();
   const [tab, setTab] = useState<"write" | "preview">("write");
-  const html = useMemo(() => renderMarkdown(value || "*Nothing to preview yet.*"), [value]);
+  // The markdown renderer (marked) loads after the editor appears, keeping it out of the page's first JS.
+  const [render, setRender] = useState<((src: string) => string) | null>(null);
+  useEffect(() => {
+    let live = true;
+    import("@/lib/markdown").then((m) => live && setRender(() => m.renderMarkdown));
+    return () => { live = false; };
+  }, []);
+  const html = useMemo(() => (render ? render(value || "*Nothing to preview yet.*") : ""), [render, value]);
   const tabBtn = (t: "write" | "preview", text: string) => (
     <button type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
       className={cn("rounded-md px-3 py-1 text-xs font-medium", tab === t ? "bg-brand-green text-black" : "text-muted-foreground hover:text-foreground")}>{text}</button>

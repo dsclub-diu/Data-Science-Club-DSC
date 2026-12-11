@@ -558,6 +558,23 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
     eu = new THREE.Euler();
   let lastNow = performance.now();
   let raf = 0;
+  // The loop stops while the tab is hidden and once the artwork has fully settled
+  // into the watermark (the canvas is hidden then); scrolling or returning resumes it.
+  let started = false,
+    paused = false;
+  const resume = () => {
+    if (!started || !paused || disposed || document.hidden) return;
+    paused = false;
+    lastNow = performance.now();
+    raf = requestAnimationFrame(frame);
+  };
+  const pause = () => {
+    cancelAnimationFrame(raf);
+    paused = true;
+  };
+  const onVisibility = () => (document.hidden ? started && pause() : resume());
+  document.addEventListener("visibilitychange", onVisibility);
+  addEventListener("scroll", resume, { passive: true });
   let ui: HeroUiState = { ready: false, hint: false };
   let sent: HeroHandoffState = { handedOff: false, t: -1, sizeT: -1 };
   function emitHandoff() {
@@ -621,6 +638,8 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
     }
     // Nothing to draw while hidden behind the watermark handoff or off-screen.
     if (!handedOff) composer.render();
+    // Fully settled into the watermark and not moving: nothing left to animate.
+    else if (wmT >= 1 && ps === sv) pause();
   }
 
   // ---------- load, then start exactly where the loader is: the settled, sharp logo ----------
@@ -656,6 +675,7 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
         t0 = performance.now() - (reduce ? 0 : skipIntro ? INTRO_END * 1000 + 500 : 3300);
         lastNow = performance.now();
         raf = requestAnimationFrame(frame);
+        started = true;
         requestAnimationFrame(() => requestAnimationFrame(() => !disposed && o.onStart()));
       }, wait);
     })
@@ -676,6 +696,8 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
       clearTimeout(rt);
       removeEventListener("resize", onResize);
       removeEventListener("pointermove", onPointer);
+      removeEventListener("scroll", resume);
+      document.removeEventListener("visibilitychange", onVisibility);
       geoA.dispose();
       geoB.dispose();
       matOpaque.dispose();

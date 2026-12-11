@@ -36,7 +36,7 @@ ok("member: public page shows public posts only", t.includes("Python workshop on
 await go(m, "/dashboard/announcements"); t = await text(m);
 ok("active member sees members-only in dashboard", t.includes("Members meetup") && t.includes("Members only"));
 let n = await page(3); await go(n, "/dashboard/announcements");
-ok(`non-member can't open dashboard announcements (${n.url()})`, n.url().includes("/join"));
+ok(`non-member can't open dashboard announcements (${n.url()})`, new URL(n.url()).pathname === "/");
 
 // ---------- GS moderates + emails
 p = await page(2); await go(p, "/dashboard/announce");
@@ -120,7 +120,7 @@ await go(m, "/dashboard/resources?type=article"); t = await text(m); ok("type fi
 await go(m, "/dashboard/resources?tag=statistics"); t = await text(m); ok("tag filter", t.includes("StatQuest") && !t.includes("pandas docs") && t.includes("#statistics"));
 await go(m, "/dashboard/resources?q=nothingmatches"); ok("empty search state", (await text(m)).includes("No matches"));
 await go(m, "/dashboard/resources?q=a%2Cb%29%28"); ok("weird search doesn't crash", (await text(m)).includes("Resources"));
-n = await page(3); await go(n, "/dashboard/resources"); ok(`non-member has no resources page (${n.url()})`, n.url().includes("/join"));
+n = await page(3); await go(n, "/dashboard/resources"); ok(`non-member has no resources page (${n.url()})`, new URL(n.url()).pathname === "/");
 let al = await page(8); await go(al, "/dashboard/resources"); ok("alumni sees library", (await text(al)).includes("StatQuest"));
 m = await page(7); await go(m, "/dashboard/moderation"); ok("member bounced from review", m.url().includes("denied=1"));
 

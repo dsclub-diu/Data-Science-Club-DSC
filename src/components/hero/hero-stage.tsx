@@ -72,7 +72,11 @@ export default function HeroStage({
     engineRef.current = null;
     container.replaceChildren();
 
-    const mobile = Math.min(innerWidth, innerHeight) < 700 || /Mobi|Android/i.test(navigator.userAgent);
+    // Phones and low-end devices (≤4 cores or ≤4 GB RAM) get the lighter settings:
+    // lower pixel ratio, fewer particles, softer bloom.
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const lowEnd = (nav.hardwareConcurrency ?? 8) <= 4 || (nav.deviceMemory ?? 8) <= 4;
+    const mobile = Math.min(innerWidth, innerHeight) < 700 || /Mobi|Android/i.test(navigator.userAgent) || lowEnd;
     let active = true;
     const canvases: HTMLCanvasElement[] = []; // every canvas this run created
     const removeCanvases = () => canvases.forEach((c) => c.remove());

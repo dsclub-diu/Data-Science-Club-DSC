@@ -1,44 +1,44 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { revalidatePublic } from "@/lib/public-cache";
 import { assertPermission } from "@/lib/auth";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
-import { devSendNote, sendQueuedNowInDev } from "@/lib/mail-cron";
+import { logAudit } from "@/lib/audit-server";
+import { logWelcome, welcomeNote } from "@/lib/welcome-result";
+import { sendQueuedNowInDev } from "@/lib/mail-cron";
 import { onMemberApproved, onMemberRejected } from "@/lib/member-events";
 import { createClient } from "@/lib/supabase/server";
 
 const UUID = /^[0-9a-f-]{36}$/i;
 
 /** Each action calls a security definer function that re-checks the permission and logs to audit_log. */
-export async function verifyPaymentAction(memberId: string): Promise<ActionResult> {
-  await assertPermission("members.approve");
-  if (!UUID.test(memberId)) return { ok: false, message: "Unknown application." };
-  const supabase = await createClient();
-  const { error } = await supabase.rpc("verify_payment", { p_member: memberId });
-  if (error) return { ok: false, message: friendlyDbError(error) };
-  revalidatePath("/dashboard/approvals");
-  return { ok: true, message: "Payment marked as verified." };
-}
 
-export async function approveAction(memberId: string): Promise<ActionResult> {
-  await assertPermission("members.approve");
+/**
+ * One-click approval: the reviewer confirmed `trxid` against the club's bKash
+ * statement. verify_and_approve_member() marks the payment verified and approves
+ * in one transaction (both audited), refusing if the TrxID changed meanwhile.
+ * Then the ID card is drawn and the welcome email queued.
+ */
+export async function approveAction(memberId: string, trxid: string): Promise<ActionResult> {
+  const { user } = await assertPermission("members.approve");
   if (!UUID.test(memberId)) return { ok: false, message: "Unknown application." };
   const supabase = await createClient();
-  const { data: code, error } = await supabase.rpc("approve_member", { p_member: memberId });
+  const { data: code, error } = await supabase.rpc("verify_and_approve_member", { p_member: memberId, p_trxid: trxid });
   if (error) return { ok: false, message: friendlyDbError(error) };
-  // Card + welcome email. Approval already succeeded; failures here are logged and retryable from /admin/members.
-  const followUp = await onMemberApproved(memberId).catch((e: unknown) => {
-    console.error("[approvals] card/email failed:", e instanceof Error ? e.message : e);
-    return false;
-  });
-  const dev = followUp ? await sendQueuedNowInDev() : null; // dev only: don't wait for the cron job
   revalidatePath("/dashboard/approvals");
-  return {
-    ok: true,
-    message: followUp
-      ? `Approved as ${code}. Welcome email ${devSendNote(dev)}.`
-      : `Approved as ${code}. The ID card or welcome email couldn't be prepared; see the server log, then regenerate the card from Admin → Members.`,
-  };
+  revalidatePublic("home");
+  // ID card + welcome email, sent now with the server's secret key (the approver needs no mail
+  // permission). Approval already succeeded; failures are logged and retried or resendable.
+  try {
+    const w = await onMemberApproved(memberId);
+    await logWelcome(user.id, memberId, w.email, { member_code: code, card_attached: w.hasCard, via: "approve" });
+    return { ok: true, message: `${welcomeNote("Approved.", w.email)} Member code ${code}${w.hasCard ? "" : "; the ID card couldn't be drawn, so it wasn't attached"}.` };
+  } catch (e) {
+    console.error("[approvals] card/email failed:", e instanceof Error ? e.message : e);
+    await logAudit(user.id, "email.welcome", { result: "error", member_code: code, via: "approve", error: e instanceof Error ? e.message.slice(0, 300) : "unknown" }, { table: "members", id: memberId });
+    return { ok: true, message: `Approved (${code}), but the welcome email couldn't be prepared. Use Admin → Members → Resend welcome email.` };
+  }
 }
 
 export async function rejectAction(memberId: string, reason: string): Promise<ActionResult> {
@@ -53,5 +53,6 @@ export async function rejectAction(memberId: string, reason: string): Promise<Ac
   await onMemberRejected(memberId, r).catch((e: unknown) => console.error("[approvals] rejection email failed:", e instanceof Error ? e.message : e));
   await sendQueuedNowInDev();
   revalidatePath("/dashboard/approvals");
+  revalidatePublic("home");
   return { ok: true, message: "Application rejected. The applicant will be emailed the reason." };
 }

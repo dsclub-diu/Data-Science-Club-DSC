@@ -15,6 +15,18 @@ export type EnqueueInput = EmailContent & {
 
 export const PRIORITY = { transactional: 10, digest: 5, bulk: 0 } as const;
 
+/** email_queue row for an item (status defaults to pending). */
+export const queueRow = (m: EnqueueInput) => ({
+  to_address: m.to,
+  subject: m.subject,
+  html: m.html,
+  text: m.text,
+  kind: m.kind,
+  priority: m.priority ?? PRIORITY.transactional,
+  attachments: m.attachments ?? [],
+  created_by: m.createdBy ?? null,
+});
+
 /**
  * Add mail to the queue (secret key; the queue is server only). Callers must
  * have checked permissions already. Returns the number of rows queued.
@@ -24,16 +36,7 @@ export async function enqueueEmails(items: EnqueueInput[]): Promise<number> {
   const admin = createAdminClient();
   let total = 0;
   for (let i = 0; i < items.length; i += 500) {
-    const chunk = items.slice(i, i + 500).map((m) => ({
-      to_address: m.to,
-      subject: m.subject,
-      html: m.html,
-      text: m.text,
-      kind: m.kind,
-      priority: m.priority ?? PRIORITY.transactional,
-      attachments: m.attachments ?? [],
-      created_by: m.createdBy ?? null,
-    }));
+    const chunk = items.slice(i, i + 500).map(queueRow);
     const { error } = await admin.from("email_queue").insert(chunk);
     if (error) throw new Error(`[email-queue] enqueue failed: ${error.message}`);
     total += chunk.length;

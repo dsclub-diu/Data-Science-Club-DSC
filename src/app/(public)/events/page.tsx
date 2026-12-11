@@ -8,7 +8,7 @@ export const metadata = {
 
 export default async function EventsPage() {
   const now = new Date();
-  const events = await getEvents(now);
+  const events = await getEvents();
 
   return (
     <main className="mx-auto w-full max-w-4xl px-4 py-12">

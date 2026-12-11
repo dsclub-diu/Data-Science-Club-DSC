@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { Inter, Space_Grotesk } from "next/font/google";
 import { IdleGuard } from "@/components/idle-guard";
 import { Navbar } from "@/components/navbar";
+import { PhotoChoicePrompt } from "@/components/profile/photo-choice-prompt";
 import { SignedOutNotice } from "@/components/signed-out-notice";
 import { SiteFooter } from "@/components/site-footer";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -21,7 +22,7 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const { user } = await getSession();
+  const { user, profile } = await getSession();
   const settings = user ? await getSiteSettings() : null;
   return (
     // Font variables must live on <html>: globals.css applies font-sans there.
@@ -35,6 +36,9 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
           <Toaster richColors closeButton position="top-center" />
           <Suspense fallback={null}><SignedOutNotice /></Suspense>
           {user && settings && <IdleGuard timeoutMinutes={settings.idle_timeout_minutes} />}
+          {profile?.pending_avatar_url && (
+            <PhotoChoicePrompt name={profile.full_name} current={profile.avatar_url} club={profile.pending_avatar_url} />
+          )}
         </ThemeProvider>
       </body>
     </html>

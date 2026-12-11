@@ -54,8 +54,11 @@ function NavList({ groups, onNavigate }: { groups: SideNavGroup[]; onNavigate?: 
               return (
                 <li key={i.href}>
                   <Link href={i.href} onClick={onNavigate} aria-current={on ? "page" : undefined}
-                    className={cn("flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
-                      on ? "bg-brand-green font-medium text-black" : "text-muted-foreground hover:bg-accent hover:text-accent-foreground")}>
+                    className={cn("relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors duration-200 outline-none focus-visible:ring-[3px] focus-visible:ring-brand-blue/50",
+                      // Same active look as the top navbar: brand ink, bold, green→blue indicator.
+                      "before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-[linear-gradient(180deg,var(--brand-green),var(--brand-blue))] before:transition-transform before:duration-200",
+                      on ? "bg-brand-green/12 font-semibold text-brand-green-ink before:scale-y-100"
+                        : "text-muted-foreground before:scale-y-0 hover:bg-foreground/[0.05] hover:text-brand-blue hover:before:scale-y-100")}>
                     <Icon className="size-4 shrink-0" aria-hidden />
                     {i.label}
                   </Link>

@@ -1,5 +1,7 @@
 "use client";
 
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { useEffect, useState, useTransition } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -9,7 +11,8 @@ import { addPhotos, deleteAlbum, deletePhoto, reorderPhotos, saveAlbum, updatePh
 import { ActionButton } from "@/components/action-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { slugify, type AlbumInput } from "@/lib/content";
+import type { AlbumInput } from "@/lib/content";
+import { slugify } from "@/lib/content-data";
 import { canOptimizeImage } from "@/lib/image-src";
 import { altFromName, uploadImage } from "@/lib/upload-image";
 
@@ -123,7 +126,7 @@ function AlbumPanel({ album, photos, events }: { album: AdminAlbum; photos: Admi
       )}
       <section className="glass space-y-4 rounded-2xl p-4 sm:p-6" aria-label="Photos">
         <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-brand-green px-3 py-2 text-sm font-medium text-black hover:bg-brand-green/90">
+          <label className={cn(buttonVariants(), "cursor-pointer")}>
             <ImagePlus className="size-4" aria-hidden /> {progress ?? "Upload photos"}
             <input type="file" multiple accept="image/jpeg,image/png,image/webp,image/avif" className="sr-only" data-testid="photo-input" disabled={!!progress}
               onChange={(e) => { const f = e.target.files; if (f?.length) void upload(f); e.target.value = ""; }} />

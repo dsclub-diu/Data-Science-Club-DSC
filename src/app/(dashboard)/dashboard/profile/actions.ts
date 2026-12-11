@@ -1,10 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { revalidatePublic } from "@/lib/public-cache";
 import { getSession } from "@/lib/auth";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
 import { ensureCard } from "@/lib/id-card-server";
 import { getMyMember } from "@/lib/membership-server";
+import { avatarPath, deleteUnusedAvatar } from "@/lib/avatar-server";
 import { profileSchema } from "@/lib/profile";
 import { createClient } from "@/lib/supabase/server";
 
@@ -35,30 +37,47 @@ export async function updateProfile(input: unknown): Promise<ActionResult> {
   }
   revalidatePath("/dashboard/profile");
   revalidatePath("/committee");
+  revalidatePublic("committee", "home");
   return { ok: true, message: "Profile saved." };
 }
 
-/** Point the profile (and membership card) at a photo the user just uploaded to avatars/<uid>/. */
+/**
+ * Set or remove (null = back to the Google photo) your uploaded photo. Only
+ * current committee members may (set_profile_photo re-checks, audits, and the
+ * avatars bucket only accepts their uploads); everyone else uses their Google photo.
+ */
 export async function setAvatar(url: string | null): Promise<ActionResult> {
-  const { user } = await getSession();
+  const { user, access } = await getSession();
   if (!user) return { ok: false, message: "Please sign in again." };
-  const prefix = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/avatars/${user.id}/`;
-  if (url !== null && (!url.startsWith(prefix) || url.length > 500 || /[\s"'<>]/.test(url))) {
+  if (!access.onCommittee) return { ok: false, message: "Only current committee members can change their photo. Your Google account photo is used." };
+  if (url !== null && (!avatarPath(url)?.startsWith(`${user.id}/`) || url.length > 500 || /[\s"'<>]/.test(url))) {
     return { ok: false, message: "That upload doesn't belong to you." };
   }
   const supabase = await createClient();
-  const { error } = await supabase.from("profiles").update({ avatar_url: url }).eq("id", user.id);
+  const { data: replaced, error } = await supabase.rpc("set_profile_photo", { p_profile: user.id, p_url: url });
   if (error) return { ok: false, message: friendlyDbError(error) };
-  if (await getMyMember(user.id)) {
-    await supabase.from("members").update({ photo_url: url }).eq("id", user.id);
-  }
-  // Remove older uploads (best effort; RLS limits this to the user's folder).
-  const keep = url?.slice(prefix.length);
+  await deleteUnusedAvatar(replaced as string | null);
+  // Remove other leftovers in your folder (best effort; RLS limits this to it).
+  const keep = url ? avatarPath(url) : null;
   const { data: files } = await supabase.storage.from("avatars").list(user.id);
-  const stale = (files ?? []).map((f) => `${user.id}/${f.name}`).filter((p) => p !== `${user.id}/${keep}`);
+  const stale = (files ?? []).map((f) => `${user.id}/${f.name}`).filter((p) => p !== keep);
   if (stale.length) await supabase.storage.from("avatars").remove(stale);
   await refreshCard(user.id);
-  revalidatePath("/dashboard/profile");
-  revalidatePath("/committee");
-  return { ok: true, message: url ? "Photo updated." : "Photo removed." };
+  revalidatePath("/", "layout");
+  revalidatePublic("committee", "home");
+  return { ok: true, message: url ? "Photo updated." : "Photo removed. Your Google photo is used again." };
+}
+
+/** Answer the one-time "Which photo do you want to use?" prompt (after an admin linked your committee record). */
+export async function choosePhoto(useClubPhoto: boolean): Promise<ActionResult> {
+  const { user } = await getSession();
+  if (!user) return { ok: false, message: "Please sign in again." };
+  const supabase = await createClient();
+  const { data: unused, error } = await supabase.rpc("resolve_photo_choice", { p_use_club: useClubPhoto });
+  if (error) return { ok: false, message: friendlyDbError(error) };
+  await deleteUnusedAvatar(unused as string | null);
+  await refreshCard(user.id);
+  revalidatePath("/", "layout");
+  revalidatePublic("committee", "home");
+  return { ok: true, message: useClubPhoto ? "Now using the club's photo." : "Kept your photo." };
 }

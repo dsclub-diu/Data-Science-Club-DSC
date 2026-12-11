@@ -94,7 +94,7 @@ export function ProfileForm({ initial, isMember }: { initial: ProfileInput; isMe
         )} />
       </div>
 
-      <Button type="submit" disabled={pending || !isDirty}><Save aria-hidden /> {pending ? "Saving…" : "Save changes"}</Button>
+      <Button type="submit" loading={pending} disabled={!isDirty}>{!pending && <Save aria-hidden />} {pending ? "Saving…" : "Save changes"}</Button>
     </form>
   );
 }

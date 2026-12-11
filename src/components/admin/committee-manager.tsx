@@ -1,15 +1,16 @@
 "use client";
 
 import { useEffect, useId, useState, useTransition } from "react";
-import { CalendarX, Search, Trash2, UserPlus, UserRoundPlus, X } from "lucide-react";
+import { CalendarX, ImageUp, Search, Trash2, UserPlus, UserRoundPlus, X } from "lucide-react";
 import { toast } from "sonner";
-import { addPersonAndAssign, assignTerm, deleteTerm, endTerm, searchCandidates, type Candidate } from "@/app/(admin)/admin/committee/actions";
+import { addPersonAndAssign, assignTerm, deleteTerm, endTerm, searchCandidates, setCommitteeMemberPhoto, type Candidate } from "@/app/(admin)/admin/committee/actions";
 import { CommitteePeople, emptyPerson, PersonFieldsForm, toInput, type CommitteePerson, type PersonFields } from "@/components/admin/committee-people";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { ActionResult } from "@/lib/action-result";
 import { formatCalendarDate } from "@/lib/event-format";
+import { uploadImage } from "@/lib/upload-image";
 import { cn } from "@/lib/utils";
 
 export type AdminTerm = {
@@ -178,6 +179,7 @@ export function CommitteeManager({ terms, people, positions, isSuperAdmin, defau
                 <p className="text-xs text-muted-foreground">{formatCalendarDate(t.start_date)} → {t.end_date ? formatCalendarDate(t.end_date) : "open"}</p>
                 {t.is_current && <Badge variant="outline" className="border-brand-green/40 bg-brand-green/10 text-brand-green-ink">Current</Badge>}
                 <div className="flex gap-1">
+                  {t.member_id && <MemberPhotoButton profileId={t.member_id} name={t.full_name ?? t.email ?? "this member"} disabled={pending} />}
                   {t.is_current && (
                     <Button size="sm" variant="outline" disabled={pending || !t.can_edit} title={t.can_edit ? undefined : "Super admin only"}
                       onClick={() => run(() => endTerm(t.id, today))}><CalendarX aria-hidden /> End today</Button>
@@ -199,6 +201,36 @@ export function CommitteeManager({ terms, people, positions, isSuperAdmin, defau
       ))}
 
       <CommitteePeople people={people} />
+    </>
+  );
+}
+
+/** committee.manage: upload a new photo for a committee member with an account (avatars/committee/). */
+function MemberPhotoButton({ profileId, name, disabled }: { profileId: string; name: string; disabled: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+  return (
+    <>
+      <input id={id} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={disabled || busy}
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          setBusy(true);
+          try {
+            const up = await uploadImage(file, "avatars", "committee", 600);
+            const r = await setCommitteeMemberPhoto(profileId, up.url);
+            if (r.ok) toast.success(r.message ?? "Photo updated."); else toast.error(r.message);
+          } catch (err) {
+            toast.error(`Upload failed: ${err instanceof Error ? err.message : "please try again"}`);
+          } finally {
+            setBusy(false);
+          }
+        }} />
+      <label htmlFor={id} aria-label={`Change ${name}'s photo`} title="Change photo"
+        className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "cursor-pointer", (disabled || busy) && "pointer-events-none opacity-50")}>
+        <ImageUp aria-hidden />
+      </label>
     </>
   );
 }

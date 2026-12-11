@@ -1,8 +1,11 @@
+import { Suspense } from "react";
 import { Download, IdCard } from "lucide-react";
 import { EmailCardButton } from "@/components/member/email-card-button";
 import { Button } from "@/components/ui/button";
 import { requireRoute } from "@/lib/auth";
+import { cardImageUrl } from "@/lib/id-card-server";
 import { getMyMember } from "@/lib/membership-server";
+import { CardSkeleton } from "./card-skeleton";
 
 export const metadata = { title: "ID Card" };
 
@@ -21,15 +24,10 @@ export default async function Page() {
               Show the QR code at club events. The committee scans it to confirm you&apos;re a member. It updates automatically
               when your photo, position or status changes.
             </p>
-            {/* Served by ./card.png (private bucket, your session only). */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={`/dashboard/id-card/card.png?v=${encodeURIComponent(member.updated_at)}`}
-              alt={`DSC member ID card for ${member.member_code}`}
-              width={1012}
-              height={638}
-              className="mt-6 h-auto w-full rounded-2xl border border-border/60 shadow-lg"
-            />
+            {/* The card streams in: the page shows a card-shaped skeleton while it's checked (and redrawn if needed). */}
+            <Suspense fallback={<CardSkeleton />}>
+              <Card memberId={user.id} code={member.member_code!} />
+            </Suspense>
             <div className="mt-6 flex flex-wrap gap-2">
               <Button asChild><a href="/dashboard/id-card/card.png?download=1" download><Download aria-hidden /> Download PNG</a></Button>
               <EmailCardButton />
@@ -49,5 +47,23 @@ export default async function Page() {
         )}
       </section>
     </main>
+  );
+}
+
+/** The card image: a cached, short-lived signed URL straight from Storage, loaded first. */
+async function Card({ memberId, code }: { memberId: string; code: string }) {
+  // Falls back to the same-origin route (session-checked) if signing fails.
+  const src = (await cardImageUrl(memberId)) ?? "/dashboard/id-card/card.png";
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- private signed URL; no optimisation wanted
+    <img
+      src={src}
+      alt={`DSC member ID card for ${code}`}
+      width={1012}
+      height={638}
+      fetchPriority="high"
+      decoding="async"
+      className="mt-6 aspect-[1012/638] h-auto w-full rounded-2xl border border-border/60 bg-muted/40 shadow-lg"
+    />
   );
 }

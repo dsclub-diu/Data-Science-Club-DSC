@@ -15,20 +15,40 @@ await go(p, "/dashboard/approvals");
 ok("GS sees 2 pending", (await text(p)).includes("2 pending"));
 ok("dup + short flags shown on Dina", (await text(p, card(5))).includes("TrxID also used") && (await text(p, card(5))).includes("Short payment"));
 ok("Pavel has no flags", !(await text(p, card(4))).includes("TrxID also used"));
-ok("approve disabled before verify", await p.$eval(card(4), (c) => [...c.querySelectorAll("button")].find((b) => b.textContent.includes("Approve")).disabled));
+ok("only Approve + Reject buttons", JSON.stringify(await p.$eval(card(4), (c) => [...c.querySelectorAll("button")].map((b) => b.textContent.trim()))) === JSON.stringify(["Approve", "Reject"]));
+ok("no verify button / unlock note", !(await text(p)).includes("Mark payment verified") && !(await text(p)).includes("Approve unlocks"));
 await shot(p, "s2-approvals-dark");
-await clickBtn(p, card(4), "Mark payment verified");
-await until(p, (sel) => document.querySelector(sel)?.innerText.includes("Verified by"), card(4));
-ok("toast after verify", (await p.evaluate(() => document.body.innerText)).includes("Payment marked as verified"));
-ok("verified by shown", (await text(p, card(4))).includes("Verified by Rakib Hasan"));
-writeFileSync("smtp-out.jsonl", "");
+// Approve -> confirmation naming the payment; Cancel changes nothing.
+const pay4 = (await sql(`select bkash_trxid, bkash_number, fee_amount from members where id=$1`, [id(4)]))[0];
 await clickBtn(p, card(4), "Approve");
+await p.waitForSelector("[data-testid=approve-statement]");
+const stmt = (await p.$eval("[data-testid=approve-statement]", (e) => e.textContent)).replace(/\s+/g, " ").trim();
+ok(`confirmation text (${stmt})`, stmt === `I checked TrxID ${pay4.bkash_trxid} from ${pay4.bkash_number} for ৳${pay4.fee_amount} on the club's bKash statement.`);
+await clickBtn(p, "[role=dialog]", "Cancel"); await sleep(500);
+ok("cancel: still pending, not verified", (await sql(`select status, payment_verified_at from members where id=$1`, [id(4)]))[0].payment_verified_at === null);
+// Stale page: the applicant changes the TrxID after the reviewer loaded it -> refused.
+await sql(`update members set bkash_trxid='CHANGED999' where id=$1`, [id(4)]);
+await clickBtn(p, card(4), "Approve"); await p.waitForSelector("[data-testid=approve-statement]");
+await clickBtn(p, "[role=dialog]", "Confirm");
+await p.waitForFunction(() => [...document.querySelectorAll("[data-sonner-toast]")].some((t) => /payment details changed/.test(t.innerText)), { timeout: 20000 }).catch(() => {});
+ok("changed TrxID refused", (await sql(`select status from members where id=$1`, [id(4)]))[0].status === "pending"
+  && (await p.evaluate(() => document.body.innerText)).includes("payment details changed"));
+await sql(`update members set bkash_trxid=$2 where id=$1`, [id(4), pay4.bkash_trxid]);
+await go(p, "/dashboard/approvals");
+writeFileSync("smtp-out.jsonl", "");
+await clickBtn(p, card(4), "Approve"); await p.waitForSelector("[data-testid=approve-statement]");
+await clickBtn(p, "[role=dialog]", "Confirm");
 await until(p, (sel) => !document.querySelector(sel), card(4));
-// Production: the welcome email waits for the cron job. Dev: it's sent right away.
-const welcome = (await sql(`select q.status, q.to_address from email_queue q join profiles p on p.email = q.to_address where q.kind='welcome' and p.id=$1`, [id(4)]))[0];
+const approvedToast = await p.evaluate(() => [...document.querySelectorAll("[data-sonner-toast]")].map((t) => t.innerText).join(" | "));
+ok(`toast: "Approved. Email sent" (${approvedToast.replace(/\s+/g, " ")})`, /Approved\. Email sent\. Member code DSC-/.test(approvedToast));
+const v4 = (await sql(`select status, payment_verified_by = $2 as by_me, approved_by = $2 as appr_me from members where id=$1`, [id(4), id(2)]))[0];
+ok(`one click: verified + approved by the reviewer ${JSON.stringify(v4)}`, v4.status === "active" && v4.by_me && v4.appr_me);
+// Sent right away by the server (no cron run, approver has no mail permission), recorded in the queue as sent.
+const welcome = (await sql(`select q.id, q.status, q.to_address, q.attempts from email_queue q join profiles p on p.email = q.to_address where q.kind='welcome' and p.id=$1`, [id(4)]))[0];
 const sinkHasWelcome = !!welcome && existsSync("smtp-out.jsonl") && readFileSync("smtp-out.jsonl", "utf8").includes(welcome.to_address);
-if (MODE === "dev") ok(`dev: welcome email sent right after approve (${welcome?.status})`, welcome?.status === "sent" && sinkHasWelcome);
-else ok(`prod: welcome email queued, not sent (${welcome?.status})`, welcome?.status === "pending" && !sinkHasWelcome);
+ok(`${MODE}: welcome email sent immediately on approve (${welcome?.status})`, welcome?.status === "sent" && welcome.attempts === 1 && sinkHasWelcome);
+const wa = (await sql(`select actor_id, new_data from audit_log where action='email.welcome' and target_id=$1`, [id(4)]))[0];
+ok(`send result audit-logged ${JSON.stringify(wa?.new_data)}`, wa?.actor_id === id(2) && wa.new_data.result === "sent" && wa.new_data.queue_id === welcome.id && wa.new_data.via === "approve");
 const m4 = (await sql(`select status, member_code from members where id=$1`, [id(4)]))[0];
 ok(`approved ${JSON.stringify(m4)}`, m4.status === "active" && m4.member_code === `DSC-${new Date().getFullYear()}-0031`);
 ok("approved card removed", !(await p.$(card(4))));
@@ -65,7 +85,7 @@ await go(p, `/dashboard/verify/${code5}`); ok("rejected code -> not found", (awa
 p = await page(7); await go(p, `/dashboard/verify/${code7}`);
 ok(`plain member can't verify (${p.url()})`, p.url().includes("denied=1"));
 p = await page(null); await go(p, `/dashboard/verify/${code7}`);
-ok(`signed out -> join (${p.url()})`, p.url().includes("/join"));
+ok(`signed out -> home, sign-in keeps next (${p.url()})`, new URL(p.url()).pathname === "/" && p.url().includes(`next=${encodeURIComponent(`/dashboard/verify/${code7}`)}`));
 p = await page(2, { width: 375, height: 800 }); await sql(`update members set status='pending', rejection_reason=null, payment_verified_at=null where id=$1`, [id(5)]);
 await go(p, "/dashboard/approvals");
 ok("approvals no overflow at 375", !(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));

@@ -1,13 +1,17 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { revalidatePublic } from "@/lib/public-cache";
 import { assertPermission } from "@/lib/auth";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
 import { albumSchema, dhakaInputToIso, eventSchema, photoSchema, storagePathOf, type AlbumInput, type EventInput, type PhotoInput } from "@/lib/content";
 import { createClient } from "@/lib/supabase/server";
 
 /** All writes use the caller's session: RLS (events.manage / gallery.manage) is the real check. */
-const refreshPublic = () => { for (const p of ["/", "/events", "/gallery", "/admin/content"]) revalidatePath(p, p === "/" ? "layout" : "page"); };
+const refreshPublic = () => {
+  revalidatePublic("events", "gallery", "home");
+  for (const p of ["/", "/events", "/gallery", "/admin/content"]) revalidatePath(p, p === "/" ? "layout" : "page");
+};
 const fail = (error: { code?: string; message: string }): ActionResult =>
   ({ ok: false, message: error.code === "23505" ? "That slug is already used. Pick another." : friendlyDbError(error) });
 
@@ -127,6 +131,7 @@ export async function saveHomeBlock(id: string, input: { title: string; body: st
   const { data, error } = await supabase.from("home_blocks").update({ title: title.slice(0, 120), body: body.slice(0, 4000) }).eq("id", id).select("id");
   if (error) return fail(error);
   if (!data?.length) return { ok: false, message: "Block not found." };
+  revalidatePublic("home");
   revalidatePath("/");
   return { ok: true, message: "Home page updated." };
 }

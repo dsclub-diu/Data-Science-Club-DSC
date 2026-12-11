@@ -109,7 +109,7 @@ export function JoinSection({ block, cta }: { block?: HomeBlock; cta: { href: st
       <div className="relative">
         <h2 id="join-h" className="text-3xl font-bold md:text-4xl">{block?.title ?? "Join the club"}</h2>
         {block?.body && <div className="md-prose mx-auto mt-4 max-w-2xl text-base text-muted-foreground" dangerouslySetInnerHTML={{ __html: renderMarkdown(block.body) }} />}
-        <Button asChild size="lg" className="mt-6"><Link href={cta.href}><UserPlus aria-hidden /> {cta.kind === "join" ? "Apply for membership" : cta.label}</Link></Button>
+        <Button asChild size="lg" className="mt-6"><Link href={cta.href}><UserPlus aria-hidden /> {cta.label}</Link></Button>
       </div>
     </section>
   );
