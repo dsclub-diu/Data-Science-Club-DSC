@@ -8,7 +8,7 @@ import type { Audience } from "@/lib/bulk-email-types";
 import { announcementEmail } from "@/lib/email-templates";
 import { canAny } from "@/lib/permissions";
 import { markdownToText, renderMarkdown } from "@/lib/markdown";
-import { siteUrl } from "@/lib/site-url";
+import { emailSiteUrl } from "@/lib/site-url";
 
 async function sender() {
   const s = await getSession();
@@ -37,7 +37,7 @@ export async function sendBulkEmail(input: { subject: string; body: string; audi
   if (!a.ok) return a;
   const m = emailSchema.safeParse(input);
   if (!m.success) return { ok: false, message: m.error.issues[0]!.message };
-  const content = announcementEmail({ title: m.data.subject, bodyHtml: renderMarkdown(m.data.body), bodyText: markdownToText(m.data.body), link: siteUrl() });
+  const content = announcementEmail({ title: m.data.subject, bodyHtml: renderMarkdown(m.data.body), bodyText: markdownToText(m.data.body), link: emailSiteUrl() });
   const n = await queueBulk(user.id, a.audience, content, "bulk");
   if (n === 0) return { ok: false, message: "Nobody matches that audience (or they've all turned off club emails)." };
   return { ok: true, message: `Queued for ${n} ${n === 1 ? "person" : "people"}. Sending respects the daily limit.` };

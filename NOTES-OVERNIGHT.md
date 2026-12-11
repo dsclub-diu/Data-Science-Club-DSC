@@ -578,7 +578,8 @@ Set these in Vercel → Project → Settings → Environment Variables (Producti
 | `NEXT_PUBLIC_SUPABASE_URL` | **Required** (build + runtime) | Supabase project URL. Also decides which image host `next/image` optimises. |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | **Required** (build + runtime) | Supabase publishable (anon) key, used by the browser and server with RLS. |
 | `SUPABASE_SECRET_KEY` | **Required** (runtime) | Secret key (bypasses RLS): email queue, ID cards, audit-as, admin reads. Server only; never `NEXT_PUBLIC_`. |
-| `SITE_URL` | **Required in production** | Public origin, e.g. `https://dsc.example.edu.bd`, for links in emails and ID card QR codes. Without it, `VERCEL_URL` (the per-deployment `*.vercel.app` address, set by Vercel automatically) is used, so printed QR codes would point at one deployment. Falls back to `http://localhost:3000` locally. |
+| `SITE_URL` | **Required in production** | Public origin, e.g. `https://dsc.example.edu.bd`, for app redirects and ID card QR codes. Without it, `VERCEL_URL` (the per-deployment `*.vercel.app` address, set by Vercel automatically) is used, so printed QR codes would point at one deployment. Falls back to `http://localhost:3000` locally. |
+| `EMAIL_SITE_URL` | Optional | Origin for every link in emails (buttons, footer, profile/dashboard/announcement links). Default `https://dsclub-diu.vercel.app`, so emails sent from localhost still link to the live site. `SITE_URL` stays for app redirects and ID card QR codes. |
 | `CRON_SECRET` | **Required** for mail sending | 16+ random characters. `/api/cron/send-mail` refuses to run without it. Vercel Cron sends it automatically; the Supabase pg_cron job reads the same value from Vault (`dsc_cron_secret`). |
 | `SMTP_USER` | **Required** for mail | Mailbox that sends: `dsclub@diu.edu.bd`. |
 | `MAIL_FROM` | **Required** for mail | `Data Science Club DIU <dsclub@diu.edu.bd>` |

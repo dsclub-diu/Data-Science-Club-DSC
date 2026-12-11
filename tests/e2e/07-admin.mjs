@@ -130,9 +130,9 @@ await mailButtonsReady(); await click(p, "Check SMTP login");
 ok("unauthorized_client: hint about the OAuth client", await mailResult(/unauthorized_client.*different OAuth client/));
 await oauth("ok");
 await mailButtonsReady(); await click(p, "Send test email"); ok("test email sent directly, SMTP reply shown", await mailResult(/Sent to sam@x\.test\. SMTP replied: 250/));
-ok("test email delivered", readFileSync("smtp-out.jsonl", "utf8").includes("DSC DIU test email"));
+ok("test email delivered", readFileSync("smtp-out.jsonl", "utf8").includes("DIU Data Science Club test email"));
 {
-  const sent = readFileSync("smtp-out.jsonl", "utf8").trim().split(/\r?\n/).filter(Boolean).map(JSON.parse).find((m) => m.data.includes("DSC DIU test email"));
+  const sent = readFileSync("smtp-out.jsonl", "utf8").trim().split(/\r?\n/).filter(Boolean).map(JSON.parse).find((m) => m.data.includes("DIU Data Science Club test email"));
   ok(`sent with XOAUTH2 as SMTP_USER with a bearer token (${JSON.stringify(sent?.auth)})`, sent?.auth?.mech === "XOAUTH2" && sent.auth.user === "dsclub@example.test" && sent.auth.bearer === true);
 }
 await mailButtonsReady(); await click(p, "Send queued mail now"); ok("queue run result shown", await mailResult(/Sent \d+, failed \d+/));

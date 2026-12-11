@@ -1,5 +1,6 @@
 import "server-only";
-import { siteUrl } from "@/lib/site-url";
+import { EMAIL_LOGO_CID, EMAIL_LOGO_SIZE } from "@/lib/email-logo";
+import { emailSiteUrl } from "@/lib/site-url";
 
 /**
  * Branded, email-client-safe HTML (tables + inline styles, no web fonts).
@@ -21,23 +22,24 @@ const button = (href: string, label: string) =>
   </td></tr></table>`;
 
 /**
- * The one header every email uses (layout() below): the club logo as a plain
- * <img> with an absolute URL (SITE_URL + "/DSC.png"), so Gmail and Outlook show
- * it (no SVG, relative paths or CSS backgrounds). White band, because the logo's
- * lettering is dark blue.
+ * The one header every email uses (layout() below): the club logo as an inline
+ * CID image (cid:dsc-logo). sendMail() attaches public/DSC.png under that cid
+ * to every message that references it, so it shows in every inbox, from
+ * localhost or live, without loading remote images. White band, because the
+ * logo's lettering is dark blue.
  */
-export function emailHeader(site = siteUrl()): string {
+export function emailHeader(site = emailSiteUrl()): string {
   return `<tr><td style="background:#ffffff;padding:20px 28px 16px;border-bottom:1px solid #E5E7EB">
     <a href="${esc(site)}" style="text-decoration:none;display:inline-block">
-      <img src="${esc(`${site}/DSC.png`)}" width="160" alt="Data Science Club DIU" style="display:block;width:160px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none">
+      <img src="cid:${EMAIL_LOGO_CID}" width="160" height="${Math.round(160 * EMAIL_LOGO_SIZE.height / EMAIL_LOGO_SIZE.width)}" alt="Data Science Club DIU" style="display:block;width:160px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none">
     </a>
     <div style="color:#6B7280;font-size:12px;margin-top:6px">Data Science Club · Daffodil International University</div>
   </td></tr>`;
 }
 
 function layout({ preheader, body, footerNote }: { preheader: string; body: string; footerNote?: string }) {
-  const site = siteUrl();
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DSC DIU</title></head>
+  const site = emailSiteUrl();
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DIU Data Science Club</title></head>
 <body style="margin:0;padding:0;background:#F5F6F8;font-family:Segoe UI,Helvetica,Arial,sans-serif;color:${INK}">
 <span style="display:none!important;opacity:0;color:transparent;height:0;width:0;overflow:hidden">${esc(preheader)}</span>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F5F6F8;padding:24px 12px"><tr><td align="center">
@@ -50,13 +52,13 @@ function layout({ preheader, body, footerNote }: { preheader: string; body: stri
 </table></td></tr></table></body></html>`;
 }
 
-const textOf = (lines: (string | null | undefined | false)[]) => lines.filter(Boolean).join("\n") + "\n\nIn data we trust\nDSC DIU\n";
+const textOf = (lines: (string | null | undefined | false)[]) => lines.filter(Boolean).join("\n") + "\n\nIn data we trust\nDIU Data Science Club\n";
 const first = (name: string | null | undefined) => (name ?? "").trim().split(/\s+/)[0] || "there";
 
 export function welcomeEmail(p: { name: string | null; memberCode: string; status: "active" | "alumni"; hasCard: boolean }): EmailContent {
-  const url = `${siteUrl()}/dashboard/id-card`;
+  const url = `${emailSiteUrl()}/dashboard/id-card`;
   return {
-    subject: `Welcome to DSC DIU, your member code is ${p.memberCode}`,
+    subject: `Welcome to DIU Data Science Club, your member code is ${p.memberCode}`,
     html: layout({
       preheader: `You're in! Member code ${p.memberCode}.`,
       body: `<h1 style="margin:0 0 12px;font-size:22px">Welcome to the club, ${esc(first(p.name))}!</h1>
@@ -71,9 +73,9 @@ export function welcomeEmail(p: { name: string | null; memberCode: string; statu
 }
 
 export function rejectionEmail(p: { name: string | null; reason: string }): EmailContent {
-  const url = `${siteUrl()}/join`;
+  const url = `${emailSiteUrl()}/join`;
   return {
-    subject: "About your DSC DIU membership application",
+    subject: "About your DIU Data Science Club membership application",
     html: layout({
       preheader: "Your application needs a change before we can approve it.",
       body: `<h1 style="margin:0 0 12px;font-size:22px">Hi ${esc(first(p.name))},</h1>
@@ -87,9 +89,9 @@ export function rejectionEmail(p: { name: string | null; reason: string }): Emai
 }
 
 export function cardReissuedEmail(p: { name: string | null; memberCode: string; reason: string }): EmailContent {
-  const url = `${siteUrl()}/dashboard/id-card`;
+  const url = `${emailSiteUrl()}/dashboard/id-card`;
   return {
-    subject: `Your DSC DIU ID card (${p.memberCode})`,
+    subject: `Your DIU Data Science Club ID card (${p.memberCode})`,
     html: layout({
       preheader: "Your updated ID card is attached.",
       body: `<h1 style="margin:0 0 12px;font-size:22px">Here's your ID card, ${esc(first(p.name))}</h1>
@@ -102,7 +104,7 @@ export function cardReissuedEmail(p: { name: string | null; memberCode: string; 
 
 export type DigestRow = { name: string | null; studentId: string; trxid: string; amount: number; flagged: boolean; submittedAt: string };
 export function pendingDigestEmail(p: { rows: DigestRow[]; fee: number }): EmailContent {
-  const url = `${siteUrl()}/dashboard/approvals`;
+  const url = `${emailSiteUrl()}/dashboard/approvals`;
   const flagged = p.rows.filter((r) => r.flagged).length;
   const list = p.rows.slice(0, 25).map((r) =>
     `<tr><td style="padding:6px 8px;border-bottom:1px solid #E5E7EB">${esc(r.name ?? "Unnamed")}<br><span style="color:#6B7280;font-size:12px">${esc(r.studentId)}</span></td>
@@ -127,21 +129,21 @@ export function pendingDigestEmail(p: { rows: DigestRow[]; fee: number }): Email
 
 /** Announcement or bulk message. bodyHtml must already be sanitised (renderMarkdown). */
 export function announcementEmail(p: { title: string; bodyHtml: string; bodyText: string; link?: string }): EmailContent {
-  const url = p.link ?? `${siteUrl()}/announcements`;
+  const url = p.link ?? `${emailSiteUrl()}/announcements`;
   return {
     subject: p.title,
     html: layout({
       preheader: p.bodyText.slice(0, 120),
       body: `<h1 style="margin:0 0 12px;font-size:22px">${esc(p.title)}</h1><div>${p.bodyHtml}</div>${button(url, "Open on the website")}`,
-      footerNote: `You're receiving this as a DSC DIU member. Turn off club emails on <a href="${esc(siteUrl())}/dashboard/profile" style="color:${BLUE}">your profile</a>.`,
+      footerNote: `You're receiving this as a member of DIU Data Science Club. Turn off club emails on <a href="${esc(emailSiteUrl())}/dashboard/profile" style="color:${BLUE}">your profile</a>.`,
     }),
-    text: textOf([p.title, "", p.bodyText, "", url, "", `Turn off club emails: ${siteUrl()}/dashboard/profile`]),
+    text: textOf([p.title, "", p.bodyText, "", url, "", `Turn off club emails: ${emailSiteUrl()}/dashboard/profile`]),
   };
 }
 
 export function testEmail(p: { name: string | null }): EmailContent {
   return {
-    subject: "DSC DIU test email",
+    subject: "DIU Data Science Club test email",
     html: layout({ preheader: "SMTP and the queue work.", body: `<h1 style="margin:0 0 12px;font-size:22px">It works, ${esc(first(p.name))}!</h1><p>This test went through the email queue and SMTP.</p>` }),
     text: textOf([`It works, ${first(p.name)}!`, "This test went through the email queue and SMTP."]),
   };

@@ -24,6 +24,7 @@ export const PERMISSIONS = [
   "events.manage",
   "gallery.manage",
   "audit.view",
+  "settings.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -142,7 +143,7 @@ export const ADMIN_ROUTES = {
   "/admin/positions": { any: ["positions.manage"] },
   "/admin/committee": { any: ["committee.manage"] },
   "/admin/content": { any: ["events.manage", "gallery.manage", "announcements.moderate", "resources.moderate"] },
-  "/admin/settings": { superAdmin: true },
+  "/admin/settings": { any: ["settings.manage"] }, // super admins pass every permission
   "/admin/audit": { any: ["audit.view"] },
   "/admin/super-admins": { superAdmin: true },
 } as const satisfies Record<string, Requirement>;

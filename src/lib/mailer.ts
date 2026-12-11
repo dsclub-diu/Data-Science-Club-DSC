@@ -1,4 +1,5 @@
 import "server-only";
+import { EMAIL_LOGO_CID, EMAIL_LOGO_PNG } from "@/lib/email-logo";
 import nodemailer, { type Transporter } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport";
 
@@ -102,6 +103,10 @@ export type MailInput = {
  * respects the daily SMTP limit and retries failures.
  */
 export async function sendMail({ to, subject, html, text, replyTo, bcc, attachments }: MailInput) {
+  // The shared email header shows the club logo as cid:dsc-logo: attach it inline.
+  if (html.includes(`cid:${EMAIL_LOGO_CID}`) && !attachments?.some((a) => a.cid === EMAIL_LOGO_CID)) {
+    attachments = [...(attachments ?? []), { filename: "dsc-logo.png", content: EMAIL_LOGO_PNG, contentType: "image/png", cid: EMAIL_LOGO_CID }];
+  }
   return getTransporter().sendMail({
     from: process.env.MAIL_FROM,
     to,

@@ -10,8 +10,8 @@ import { createAdminClient } from "@/lib/supabase/server";
 export const metadata = { title: "Settings" };
 
 export default async function Page() {
-  const { user } = await requireRoute("/admin/settings"); // super admin only
-  // Server-only email data, read with the secret key after the super-admin check above.
+  const { user } = await requireRoute("/admin/settings"); // super admin or settings.manage
+  // Server-only email data, read with the secret key after the permission check above.
   // None of it may break the page: these are exactly the things you come here to diagnose.
   const [settings, quota, health, { data: failures }] = await Promise.all([
     getSiteSettings(),
@@ -26,7 +26,7 @@ export default async function Page() {
     <main className="mx-auto w-full max-w-4xl space-y-6 px-4 py-8">
       <header className="glass rounded-2xl p-6">
         <h1 className="text-3xl font-bold">Settings</h1>
-        <p className="mt-1 text-muted-foreground">Membership fee, bKash details, sessions and email. Super admins only.</p>
+        <p className="mt-1 text-muted-foreground">Membership fee, bKash details, sessions and email. Super admins and positions with settings.manage.</p>
       </header>
       <SettingsForm settings={settings} email={user.email ?? ""} />
       <section className="glass rounded-2xl p-6" aria-labelledby="mail-heading">

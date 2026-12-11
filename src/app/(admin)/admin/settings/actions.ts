@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getSession } from "@/lib/auth";
+import { can } from "@/lib/permissions";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
 import { logAudit } from "@/lib/audit-server";
 import { testEmail } from "@/lib/email-templates";
@@ -12,11 +13,12 @@ import { sendMail, verifySmtp } from "@/lib/mailer";
 import { normalizeBdPhone } from "@/lib/membership";
 import { createClient } from "@/lib/supabase/server";
 
-async function superAdmin() {
+/** Super admin or settings.manage (migration 026). RLS on site_settings re-checks has_permission('settings.manage'). */
+async function settingsAccess() {
   const s = await getSession();
-  if (!s.user || !s.access.isSuperAdmin) throw new Error("Forbidden: super admin only");
-  return s;
+  return s.user && can(s.access, "settings.manage") ? (s as typeof s & { user: NonNullable<typeof s.user> }) : null;
 }
+const FORBIDDEN: ActionResult = { ok: false, message: "Not allowed: you need the settings.manage permission." };
 
 const settingsSchema = z.object({
   membership_fee: z.coerce.number().int("Whole taka only.").min(1, "Fee must be at least ৳1.").max(100000),
@@ -26,7 +28,7 @@ const settingsSchema = z.object({
 export type SettingsInput = z.input<typeof settingsSchema>;
 
 export async function saveSettings(input: SettingsInput): Promise<ActionResult> {
-  await superAdmin();
+  if (!(await settingsAccess())) return FORBIDDEN;
   const p = settingsSchema.safeParse(input);
   if (!p.success) return { ok: false, message: p.error.issues[0]!.message };
   const supabase = await createClient();
@@ -44,7 +46,7 @@ const sessionSchema = z.object({
 
 /** Idle sign-out minutes (site_settings.idle_timeout_minutes, migration 018). /admin pages stay capped at 15. */
 export async function saveSessionSettings(input: z.input<typeof sessionSchema>): Promise<ActionResult> {
-  await superAdmin();
+  if (!(await settingsAccess())) return FORBIDDEN;
   const p = sessionSchema.safeParse(input);
   if (!p.success) return { ok: false, message: p.error.issues[0]!.message };
   const supabase = await createClient();
@@ -61,7 +63,9 @@ export async function saveSessionSettings(input: z.input<typeof sessionSchema>):
  * exact SMTP reply comes back on this page.
  */
 export async function sendTestEmail(): Promise<ActionResult> {
-  const { user, profile } = await superAdmin();
+  const s = await settingsAccess();
+  if (!s) return FORBIDDEN;
+  const { user, profile } = s;
   if (!user.email) return { ok: false, message: "Your account has no email address." };
   const missing = missingMailEnv();
   if (missing.length) return { ok: false, message: `Not sent: ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} empty in the server environment.` };
@@ -80,7 +84,7 @@ export async function sendTestEmail(): Promise<ActionResult> {
 
 /** Log in to the SMTP server without sending anything. */
 export async function checkSmtp(): Promise<ActionResult> {
-  await superAdmin();
+  if (!(await settingsAccess())) return FORBIDDEN;
   const missing = missingMailEnv();
   if (missing.length) return { ok: false, message: `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} empty in the server environment.` };
   try {
@@ -92,7 +96,9 @@ export async function checkSmtp(): Promise<ActionResult> {
 }
 
 export async function runQueueNow(): Promise<ActionResult> {
-  const { user } = await superAdmin();
+  const s = await settingsAccess();
+  if (!s) return FORBIDDEN;
+  const { user } = s;
   try {
     const r = await drainQueue();
     await logAudit(user.id, "settings.run_queue", r);

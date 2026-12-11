@@ -64,7 +64,7 @@ ok("names + tiers match spec", Object.entries(expected).every(([t, names]) => na
 ok("max_holders: President=1, all others NULL", rows.every(r => r.name === "President" ? r.max_holders === 1 : r.max_holders === null));
 ok("Treasurer equal_to General Secretary", (await q(`select e.name from positions p join positions e on e.id=p.equal_to_position_id where p.name='Treasurer'`))[0]?.name === "General Secretary");
 ok("only Treasurer has equal_to", (await q(`select count(*)::int n from positions where equal_to_position_id is not null`))[0].n === 1);
-ok("17 permissions", (await q(`select count(*)::int n from permissions`))[0].n === 17);
+ok("18 permissions (17 + settings.manage, 026)", (await q(`select count(*)::int n from permissions`))[0].n === 18);
 const ALL_BUT_PM = ["announcements.moderate","announcements.post","audit.view","committee.manage","events.manage","gallery.manage","groups.create","groups.manage","members.approve","members.edit","members.export","members.view","messages.send_all","messages.send_segment","resources.moderate","resources.post"];
 const S = (...k) => k.sort();
 const spec = {
@@ -72,7 +72,7 @@ const spec = {
   "Joint Secretary": S("members.view","members.approve","announcements.post","messages.send_segment","resources.post","events.manage","gallery.manage"),
   "Office & Organization Secretary": S("members.view","members.approve","announcements.post","messages.send_segment","resources.post","events.manage","gallery.manage"),
   "HR Secretary": S("members.view","members.approve","announcements.post","messages.send_segment","resources.post","events.manage","gallery.manage"),
-  "Treasurer": S("members.view","members.export","announcements.post","resources.post"),
+  "Treasurer": S("members.view","members.export","announcements.post","resources.post","settings.manage"),
   "Public Relations Secretary": S("announcements.post","announcements.moderate","messages.send_segment","resources.post"),
   "Media & Press Secretary": S("announcements.post","announcements.moderate","messages.send_segment","resources.post","gallery.manage"),
   "Development Secretary": S("resources.post","resources.moderate","groups.create","groups.manage","announcements.post"),
@@ -989,6 +989,25 @@ await throws("member can't upload a card", () => as(mk.m1, () => q(`insert into 
   const plan2 = (await q(`explain select 1 from committee_terms where member_id = $1 and start_date <= current_date and (end_date is null or end_date >= current_date)`, [a])).map((r) => r["QUERY PLAN"]).join(" ");
   ok(`025: term lookup by member uses an index (${plan2.slice(0, 70)})`, /Index|Bitmap/.test(plan2));
   await q(`reset enable_seqscan`);
+}
+
+// --- 026: settings.manage (Treasurer by default); site_settings updates need it
+{
+  ok("026: settings.manage exists", (await q(`select count(*)::int n from permissions where key='settings.manage'`))[0].n === 1);
+  ok("026: only Treasurer seeded with it", JSON.stringify((await q(`select p.name from position_permissions pp join positions p on p.id=pp.position_id where permission_key='settings.manage'`)).map((r) => r.name)) === '["Treasurer"]');
+  ok("026: Treasurer has settings.manage", await has(d, "settings.manage"));
+  ok("026: GS doesn't", !(await has(c, "settings.manage")));
+  ok("026: super admin has it", await has(sam, "settings.manage"));
+  ok("026: Treasurer updates site_settings", (await as(d, () => q(`update site_settings set membership_fee=206 returning membership_fee`)))[0]?.membership_fee === 206);
+  ok("026: Treasurer updates idle timeout", (await as(d, () => q(`update site_settings set idle_timeout_minutes=25 returning idle_timeout_minutes`)))[0]?.idle_timeout_minutes === 25);
+  ok("026: GS (no settings.manage) can't", (await as(c, () => q(`update site_settings set membership_fee=1 returning id`))).length === 0);
+  // positions.manage alone no longer opens site_settings, and only super admins grant settings.manage
+  await q(`insert into position_permissions (position_id, permission_key) select id, 'positions.manage' from positions where name='General Secretary'`);
+  ok("026: positions.manage alone can't update settings", (await as(c, () => q(`update site_settings set membership_fee=1 returning id`))).length === 0);
+  await throws("026: non-super-admin can't grant settings.manage", () => as(c, () => q(`insert into position_permissions (position_id, permission_key) select id, 'settings.manage' from positions where name='General Secretary'`)), /row-level security|permission/);
+  ok("026: super admin can grant it", (await as(sam, () => q(`insert into position_permissions (position_id, permission_key) select id, 'settings.manage' from positions where name='HR Secretary' returning permission_key`))).length === 1);
+  await q(`delete from position_permissions where (permission_key='positions.manage' and position_id=(select id from positions where name='General Secretary')) or (permission_key='settings.manage' and position_id=(select id from positions where name='HR Secretary'))`);
+  await q(`update site_settings set membership_fee=205, idle_timeout_minutes=30`);
 }
 
 // --- Inactive position grants nothing

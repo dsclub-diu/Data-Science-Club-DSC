@@ -10,7 +10,7 @@ import type { Audience } from "@/lib/bulk-email-types";
 import { announcementEmail } from "@/lib/email-templates";
 import { markdownToText, renderMarkdown } from "@/lib/markdown";
 import { canAny } from "@/lib/permissions";
-import { siteUrl } from "@/lib/site-url";
+import { emailSiteUrl } from "@/lib/site-url";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 
 const schema = z.object({
@@ -81,7 +81,7 @@ export async function emailAnnouncement(id: string, email: Audience): Promise<Ac
     .eq("id", id).is("emailed_at", null).eq("status", "published").select("title, body").maybeSingle();
   if (!claimed) return { ok: false, message: "Already emailed (or hidden)." };
   try {
-    const content = announcementEmail({ title: claimed.title, bodyHtml: renderMarkdown(claimed.body), bodyText: markdownToText(claimed.body), link: `${siteUrl()}/announcements#a-${id}` });
+    const content = announcementEmail({ title: claimed.title, bodyHtml: renderMarkdown(claimed.body), bodyText: markdownToText(claimed.body), link: `${emailSiteUrl()}/announcements#a-${id}` });
     const n = await queueBulk(user.id, a.audience, content, "announcement", { announcement_id: id });
     refresh();
     return { ok: true, message: `Emailing ${n} ${n === 1 ? "person" : "people"}.` };
