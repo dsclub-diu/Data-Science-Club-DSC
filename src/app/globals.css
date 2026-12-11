@@ -93,6 +93,11 @@
 
   /* frosted glass */
   --glass-bg: rgb(255 255 255 / 0.55);
+  /* navbar + mobile menu (nav-glass) */
+  --nav-glass-bg: rgb(255 255 255 / 0.72);
+  --nav-glass-solid: rgb(255 255 255 / 0.95);
+  --nav-glass-border: rgb(255 255 255 / 0.35);
+  --nav-glass-highlight: rgb(255 255 255 / 0.6);
   --glass-border: rgb(11 13 18 / 0.08);
   --watermark-opacity: 0.18;
 }
@@ -129,6 +134,10 @@
   --sidebar-ring: var(--brand-blue);
 
   --glass-bg: rgb(16 18 25 / 0.5);
+  --nav-glass-bg: rgb(10 12 16 / 0.65);
+  --nav-glass-solid: rgb(10 12 16 / 0.95);
+  --nav-glass-border: rgb(255 255 255 / 0.08);
+  --nav-glass-highlight: rgb(255 255 255 / 0.06);
   --glass-border: rgb(255 255 255 / 0.08);
   --watermark-opacity: 0.22;
 }
@@ -139,6 +148,19 @@
   border: 1px solid var(--glass-border);
   backdrop-filter: blur(16px) saturate(140%);
   -webkit-backdrop-filter: blur(16px) saturate(140%);
+}
+
+/* Navbar + phone menu: stronger frost, thin border, soft shadow, inner top highlight.
+   Without backdrop-filter support the background is nearly solid. */
+@utility nav-glass {
+  background-color: var(--nav-glass-solid);
+  border: 1px solid var(--nav-glass-border);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 0.12), inset 0 1px 0 var(--nav-glass-highlight);
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    background-color: var(--nav-glass-bg);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
+  }
 }
 
 @layer base {

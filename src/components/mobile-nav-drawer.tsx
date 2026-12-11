@@ -25,7 +25,7 @@ export function MobileNavDrawer({ links: base, open, onOpenChange }: { links: Na
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent id={DRAWER_ID} side="top" data-testid="mobile-menu"
-        className="glass max-h-[100dvh] gap-0 overflow-y-auto rounded-b-2xl border-0 p-3 pt-4 duration-200 md:hidden">
+        className="nav-glass max-h-[100dvh] gap-0 overflow-y-auto rounded-b-3xl border-x-0 border-t-0 p-3 pt-4 duration-200 md:hidden">
         <SheetHeader className="p-0 px-4 pb-2">
           <SheetTitle className="font-heading">Menu</SheetTitle>
           <SheetDescription className="sr-only">Site pages{sideNav.length ? " and dashboard pages" : ""}</SheetDescription>

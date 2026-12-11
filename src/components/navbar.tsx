@@ -19,8 +19,9 @@ export function Navbar() {
   return (
     // data-navbar: hidden (CSS in globals.css) while the home hero's loader is up.
     <header data-navbar className="sticky top-0 z-50 px-3 pt-3 transition-[opacity,visibility] duration-500 motion-reduce:transition-none">
-      {/* md+: three columns so the links sit in the exact centre of the bar. */}
-      <nav aria-label="Main" className="glass mx-auto flex h-16 max-w-6xl items-center gap-4 rounded-2xl px-4 shadow-sm md:grid md:h-[76px] md:grid-cols-[1fr_auto_1fr] md:px-6">
+      {/* Floating frosted pill (12px from the top and sides). md+: three columns so the links sit in the exact centre.
+          Height 56px / md 60px: the home hero's pull-up (hero.tsx) depends on it. */}
+      <nav aria-label="Main" className="nav-glass mx-auto flex h-14 max-w-6xl items-center gap-4 rounded-full py-2 pr-2 pl-5 md:grid md:h-[60px] md:grid-cols-[1fr_auto_1fr] md:pr-3 md:pl-7">
         <SiteLogo className="justify-self-start" />
         <NavLinks links={LINKS} />
         <div className="ml-auto flex items-center gap-2 md:justify-self-end md:gap-3">
