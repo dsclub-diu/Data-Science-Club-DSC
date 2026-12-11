@@ -3,6 +3,7 @@ import { Download, IdCard } from "lucide-react";
 import { EmailCardButton } from "@/components/member/email-card-button";
 import { Button } from "@/components/ui/button";
 import { requireRoute } from "@/lib/auth";
+import { currentPositions, positionLabels } from "@/lib/card-positions";
 import { cardImageUrl } from "@/lib/id-card-server";
 import { getMyMember } from "@/lib/membership-server";
 import { CardSkeleton } from "./card-skeleton";
@@ -24,6 +25,11 @@ export default async function Page() {
               Show the QR code at club events. The committee scans it to confirm you&apos;re a member. It updates automatically
               when your photo, position or status changes.
             </p>
+            <ul aria-label="Position on your card" data-testid="card-positions" className="mt-4 flex flex-wrap gap-1.5">
+              {positionLabels(await currentPositions(user.id), member.status).map((p) => (
+                <li key={p} className="rounded-full border border-brand-blue/40 bg-brand-blue/10 px-3 py-0.5 text-sm font-medium">{p}</li>
+              ))}
+            </ul>
             {/* The card streams in: the page shows a card-shaped skeleton while it's checked (and redrawn if needed). */}
             <Suspense fallback={<CardSkeleton />}>
               <Card memberId={user.id} code={member.member_code!} />

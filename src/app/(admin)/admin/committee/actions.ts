@@ -6,7 +6,7 @@ import { z } from "zod";
 import { assertPermission } from "@/lib/auth";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
 import { avatarPath, deleteUnusedAvatar } from "@/lib/avatar-server";
-import { ensureCard } from "@/lib/id-card-server";
+import { ensureCard, refreshCardsForTerms } from "@/lib/id-card-server";
 import { createClient } from "@/lib/supabase/server";
 
 /**
@@ -48,31 +48,34 @@ const ok = (message: string): ActionResult => {
 };
 
 export async function assignTerm(input: TermInput): Promise<ActionResult> {
-  await assertPermission("committee.manage");
+  const { user } = await assertPermission("committee.manage");
   const t = termSchema.safeParse(input);
   if (!t.success) return { ok: false, message: t.error.issues[0]!.message };
   const supabase = await createClient();
-  const { error } = await supabase.from("committee_terms").insert(t.data);
+  const { data, error } = await supabase.from("committee_terms").insert(t.data).select("member_id");
   if (error) return { ok: false, message: friendlyDbError(error) };
+  await refreshCardsForTerms((data ?? []).map((r) => r.member_id), user.id, "term.assign"); // the position on their ID card
   return ok("Term added.");
 }
 
 export async function endTerm(id: string, endDate: string): Promise<ActionResult> {
-  await assertPermission("committee.manage");
+  const { user } = await assertPermission("committee.manage");
   if (!DATE.test(endDate)) return { ok: false, message: "Pick an end date." };
   const supabase = await createClient();
-  const { data, error } = await supabase.from("committee_terms").update({ end_date: endDate }).eq("id", id).select("id");
+  const { data, error } = await supabase.from("committee_terms").update({ end_date: endDate }).eq("id", id).select("id, member_id");
   if (error) return { ok: false, message: /start_date|check/.test(error.message) ? "The end date can't be before the start date." : friendlyDbError(error) };
   if (!data?.length) return { ok: false, message: "Not allowed: tier 1–2 and your own terms are super-admin only." };
+  await refreshCardsForTerms(data.map((r) => r.member_id), user.id, "term.end");
   return ok("Term ended.");
 }
 
 export async function deleteTerm(id: string): Promise<ActionResult> {
-  await assertPermission("committee.manage");
+  const { user } = await assertPermission("committee.manage");
   const supabase = await createClient();
-  const { data, error } = await supabase.from("committee_terms").delete().eq("id", id).select("id");
+  const { data, error } = await supabase.from("committee_terms").delete().eq("id", id).select("id, member_id");
   if (error) return { ok: false, message: friendlyDbError(error) };
   if (!data?.length) return { ok: false, message: "Not allowed: tier 1–2 and your own terms are super-admin only." };
+  await refreshCardsForTerms(data.map((r) => r.member_id), user.id, "term.delete");
   return ok("Term removed. (The audit log keeps a record.)");
 }
 
@@ -143,14 +146,15 @@ export async function searchAccounts(q: string): Promise<Candidate[]> {
 
 /** Move a name-only person's terms onto a real account and remove the name-only record. */
 export async function linkPerson(personId: string, profileId: string): Promise<ActionResult> {
-  await assertPermission("committee.manage");
+  const { user } = await assertPermission("committee.manage");
   if (!z.guid().safeParse(personId).success || !z.guid().safeParse(profileId).success) return { ok: false, message: "Pick an account." };
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("link_committee_person", { p_person: personId, p_profile: profileId });
   if (error) return { ok: false, message: friendlyDbError(error) };
   const r = (data ?? {}) as { terms_moved?: number; photo?: "applied" | "pending" | "none"; replaced_pending_photo?: string | null };
   await deleteUnusedAvatar(r.replaced_pending_photo);
-  if (r.photo === "applied") await ensureCard(profileId).catch(() => false);
+  // Their terms (and maybe photo) are now on the account: redraw their ID card if they have one.
+  await refreshCardsForTerms([profileId], user.id, "term.link");
   const n = Number(r.terms_moved ?? 0);
   const photo = r.photo === "applied" ? " Their club photo is now their profile photo."
     : r.photo === "pending" ? " They already have a photo, so they'll be asked which one to keep the next time they sign in." : "";

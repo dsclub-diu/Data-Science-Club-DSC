@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { revalidatePublic } from "@/lib/public-cache";
 import { z } from "zod";
 import { assertPermission } from "@/lib/auth";
+import { refreshCardsForPosition } from "@/lib/id-card-server";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
 import { isPermission } from "@/lib/permissions";
 import { createClient } from "@/lib/supabase/server";
@@ -43,7 +44,7 @@ export async function createPosition(input: PositionInput): Promise<ActionResult
 }
 
 export async function updatePosition(id: string, input: PositionInput): Promise<ActionResult> {
-  await assertPermission("positions.manage");
+  const { user } = await assertPermission("positions.manage");
   const p = positionSchema.safeParse(input);
   if (!p.success) return { ok: false, message: p.error.issues[0]!.message };
   if (p.data.equal_to_position_id === id) return { ok: false, message: "A position can't be equal to itself." };
@@ -55,15 +56,17 @@ export async function updatePosition(id: string, input: PositionInput): Promise<
     return { ok: false, message: friendlyDbError(error) };
   }
   if (!data?.length) return { ok: false, message: "Not allowed: tier 1–2 positions are super-admin only." };
+  await refreshCardsForPosition(id, user.id, "position.update"); // holders' ID cards show the new name
   return done("Position saved.");
 }
 
 export async function setPositionActive(id: string, active: boolean): Promise<ActionResult> {
-  await assertPermission("positions.manage");
+  const { user } = await assertPermission("positions.manage");
   const supabase = await createClient();
   const { data, error } = await supabase.from("positions").update({ active }).eq("id", id).select("name");
   if (error) return { ok: false, message: friendlyDbError(error) };
   if (!data?.length) return { ok: false, message: "Not allowed: tier 1–2 positions are super-admin only." };
+  await refreshCardsForPosition(id, user.id, active ? "position.activate" : "position.retire");
   return done(active ? `“${data[0].name}” is active again.` : `“${data[0].name}” retired. Existing terms are kept for history.`);
 }
 

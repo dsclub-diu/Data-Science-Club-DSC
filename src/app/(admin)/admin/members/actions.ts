@@ -5,7 +5,7 @@ import { revalidatePublic } from "@/lib/public-cache";
 import { assertPermission } from "@/lib/auth";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
 import { logAudit } from "@/lib/audit-server";
-import { emailCard, ensureCard, resendWelcome, RESEND_WELCOME_MINUTES } from "@/lib/id-card-server";
+import { emailCard, emailUpdatedCard, ensureCard, resendWelcome, RESEND_WELCOME_MINUTES } from "@/lib/id-card-server";
 import { logWelcome, welcomeNote } from "@/lib/welcome-result";
 import { memberDetailsSchema, monthToDate, type MemberDetailsInput } from "@/lib/membership";
 import { createClient } from "@/lib/supabase/server";
@@ -92,6 +92,25 @@ export async function resendWelcomeEmail(memberId: string): Promise<ActionResult
   } catch (e) {
     console.error("[admin/members] resend welcome failed:", e instanceof Error ? e.message : e);
     return { ok: false, message: "Couldn't prepare the welcome email. Admin → Settings → Email delivery shows why." };
+  }
+}
+
+/** Email the member their current ID card (e.g. after a position change). Not the welcome email. */
+export async function emailUpdatedIdCard(memberId: string): Promise<ActionResult> {
+  const { user } = await assertPermission("members.edit");
+  if (!UUID.test(memberId)) return { ok: false, message: "Unknown member." };
+  try {
+    const r = await emailUpdatedCard(memberId);
+    if (!r.ok) {
+      if (r.reason === "too_soon") return { ok: false, message: "This member's card was emailed less than 10 minutes ago. Try again later." };
+      if (r.reason === "no_email") return { ok: false, message: "This member's account has no email address." };
+      return { ok: false, message: "Only active and alumni members have an ID card." };
+    }
+    await logAudit(user.id, "members.email_card", { to: r.to, member_code: r.memberCode, result: r.email.status, queue_id: r.email.id }, { table: "members", id: memberId });
+    return { ok: true, message: welcomeNote(`ID card for ${r.memberCode}:`, r.email) };
+  } catch (e) {
+    console.error("[admin/members] email card failed:", e instanceof Error ? e.message : e);
+    return { ok: false, message: "Couldn't email the card. Admin → Settings → Email delivery shows why." };
   }
 }
 

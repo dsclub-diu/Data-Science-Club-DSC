@@ -1,7 +1,7 @@
 import "server-only";
 import { ImageResponse } from "next/og";
 import QRCode from "qrcode";
-import { BRAND_LOGO_DATA_URL, BRAND_LOGO_SIZE } from "@/lib/brand-logo";
+import { building, cardFonts, diuLogo, dsLabLogo, mark, sweLogo } from "@/lib/id-card-assets";
 
 export type CardData = {
   name: string;
@@ -9,7 +9,8 @@ export type CardData = {
   memberCode: string;
   department: string;
   batch: string;
-  position: string | null;
+  /** Current committee positions, else ["Member"] / ["Alumni"] (positionLabels, card-positions.ts). */
+  positions: string[];
   status: "active" | "alumni";
   validUntil: string; // "June 2028"
   verifyUrl: string;
@@ -18,9 +19,7 @@ export type CardData = {
 
 export const CARD_SIZE = { width: 1012, height: 638 } as const; // CR80 ratio, ~300 dpi at 85.6 mm
 
-const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?";
-
-/** Only fetch photos over https (or our own Storage in dev); anything else falls back to initials. */
+/** Only fetch photos over https (or our own Storage in dev); anything else falls back to the club mark. */
 async function photoDataUrl(url: string | null): Promise<string | null> {
   if (!url) return null;
   try {
@@ -39,80 +38,164 @@ async function photoDataUrl(url: string | null): Promise<string | null> {
   }
 }
 
-/** PNG bytes of the member's ID card. Falls back to initials if the photo can't be drawn. */
+/** PNG bytes of the member's ID card. Falls back to the club mark if the photo can't be drawn. */
 export async function renderIdCard(d: CardData): Promise<Buffer> {
   const [qr, photo] = await Promise.all([
-    QRCode.toDataURL(d.verifyUrl, { errorCorrectionLevel: "M", margin: 1, width: 220, color: { dark: "#07080C", light: "#FFFFFF" } }),
+    // Same content (verify URL) and error correction as before; drawn at 180 px, generated at 2x for sharp modules.
+    QRCode.toDataURL(d.verifyUrl, { errorCorrectionLevel: "M", margin: 1, width: 360, color: { dark: "#000000", light: "#FFFFFF" } }),
     photoDataUrl(d.photoUrl),
   ]);
   try {
     return await draw(d, qr, photo);
   } catch (e) {
     if (!photo) throw e;
-    console.error("[id-card] photo couldn't be drawn, using initials:", e instanceof Error ? e.message : e);
+    console.error("[id-card] photo couldn't be drawn, using the club mark:", e instanceof Error ? e.message : e);
     return draw(d, qr, null);
   }
 }
 
+// "DIU teal" palette
+const AQUA = "rgba(62,224,214,";
+const MINT = "#8FF0E8";
+const NAME_MAX_W = 430;
+
+/**
+ * Name size: 40 px, smaller for long names so it fits in two lines of NAME_MAX_W
+ * and never runs into the QR. Widths come from a rough Inter Bold table (em per
+ * character, rounded up, plus 6%), so the estimate errs towards wrapping early.
+ * The box also clips at two lines as a backstop.
+ */
+export function nameFontSize(name: string): number {
+  const words = name.split(/\s+/).filter(Boolean);
+  const em = (w: string) => [...w].reduce((sum, c) => sum + charEm(c), 0) * 1.06;
+  for (let size = 40; size > 22; size -= 2) {
+    const max = NAME_MAX_W / size, space = 0.27;
+    let lines = 1, line = 0;
+    for (const w of words) {
+      const ww = em(w);
+      if (ww > max) { lines = 99; break; }
+      if (line && line + space + ww > max) { lines++; line = ww; } else line = line ? line + space + ww : ww;
+    }
+    if (lines <= 2) return size;
+  }
+  return 22;
+}
+
+function charEm(c: string): number {
+  if ("iljI.,:;'!|".includes(c)) return 0.3;
+  if ("frt-".includes(c)) return 0.42;
+  if ("mwMW".includes(c)) return 0.9;
+  if (c >= "A" && c <= "Z") return 0.74;
+  if (c >= "0" && c <= "9") return 0.64;
+  return 0.6; // lowercase and anything else
+}
+
 async function draw(d: CardData, qr: string, photo: string | null): Promise<Buffer> {
-  const statusColor = d.status === "active" ? "#6CCB4A" : "#5B9BFF";
-  const logoH = 84;
-  const logoW = Math.round((BRAND_LOGO_SIZE.width / BRAND_LOGO_SIZE.height) * logoH);
+  const abs = (style: React.CSSProperties): React.CSSProperties => ({ position: "absolute", display: "flex", ...style });
+  const status = d.status === "active"
+    ? { label: "Active", color: "#9CF07A", dot: true }
+    : { label: "Alumni", color: MINT, dot: false };
+  const nameSize = nameFontSize(d.name);
+  const field = (label: string, value: React.ReactNode, color = "#FFFFFF") => (
+    <div style={{ display: "flex", flexDirection: "column" }}>
+      <div style={{ display: "flex", fontSize: 12, fontWeight: 600, letterSpacing: 2, color: "rgba(255,255,255,0.7)" }}>{label}</div>
+      <div style={{ display: "flex", marginTop: 5, fontSize: 21, fontWeight: 600, color }}>{value}</div>
+    </div>
+  );
+  const divider = <div style={{ display: "flex", width: 1, height: 48, background: "rgba(255,255,255,0.3)" }} />;
+  const PHOTO = 184, BORDER = 6, RING = 4;
 
   const img = new ImageResponse(
     (
-      <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", background: "#07080C", color: "#F5F6F8", fontFamily: "Noto Sans", position: "relative" }}>
-        <div style={{ position: "absolute", top: -160, right: -120, width: 520, height: 520, borderRadius: 9999, background: "radial-gradient(circle, rgba(30,111,232,0.35), rgba(7,8,12,0) 70%)", display: "flex" }} />
-        <div style={{ position: "absolute", bottom: -200, left: -140, width: 560, height: 560, borderRadius: 9999, background: "radial-gradient(circle, rgba(108,203,74,0.25), rgba(7,8,12,0) 70%)", display: "flex" }} />
-        <div style={{ display: "flex", height: 10, width: "100%", background: "linear-gradient(90deg, #6CCB4A, #1E6FE8)" }} />
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "28px 44px 0" }}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={BRAND_LOGO_DATA_URL} width={logoW} height={logoH} alt="" />
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
-            <div style={{ fontSize: 20, letterSpacing: 6, color: "#9CA3AF" }}>MEMBER ID</div>
-            <div style={{ fontSize: 16, color: "#9CA3AF" }}>Daffodil International University</div>
+      <div style={{ width: "100%", height: "100%", display: "flex", position: "relative", overflow: "hidden", borderRadius: 28, fontFamily: "Inter", color: "#FFFFFF",
+        background: "linear-gradient(225deg, #071C20 0%, #0B3A3D 38%, #137470 72%, #2BC2B8 100%)" }}>
+        {/* 2. aqua glow (bottom-left) */}
+        <div style={abs({ left: -140, bottom: -200, width: 520, height: 520, borderRadius: 9999, background: `radial-gradient(circle, ${AQUA}0.55), ${AQUA}0) 70%)` })} />
+        {/* 3. DIU building, centred, just above the logo row */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={building.url} width={740} height={Math.round((740 / building.width) * building.height)} alt="" style={{ position: "absolute", left: 136, bottom: 70, opacity: 0.26 }} />
+        {/* 4. readability scrim */}
+        <div style={abs({ left: 0, top: 0, width: "100%", height: "100%", background: "linear-gradient(90deg, rgba(4,22,25,0) 0%, rgba(4,22,25,0.35) 40%, rgba(4,22,25,0.15) 100%)" })} />
+
+        {/* Top-left: mark tile + wordmark */}
+        <div style={abs({ left: 44, top: 40, alignItems: "center", gap: 14 })}>
+          <div style={{ display: "flex", width: 64, height: 64, borderRadius: 16, background: "#FFFFFF", alignItems: "center", justifyContent: "center" }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={mark.url} width={50} height={Math.round((50 / mark.width) * mark.height)} alt="" />
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", fontSize: 17, fontWeight: 800, lineHeight: 1.12 }}>
+            <span>DATA</span><span>SCIENCE</span><span style={{ color: MINT }}>CLUB</span>
           </div>
         </div>
-        <div style={{ display: "flex", flex: 1, padding: "28px 44px 32px", gap: 40, alignItems: "center" }}>
-          <div style={{ display: "flex", width: 220, height: 220, borderRadius: 9999, border: `6px solid ${statusColor}`, overflow: "hidden", alignItems: "center", justifyContent: "center", background: "#1F2937", flexShrink: 0 }}>
+
+        {/* Top-right */}
+        <div style={abs({ right: 44, top: 46, flexDirection: "column", alignItems: "flex-end" })}>
+          <div style={{ display: "flex", fontSize: 15, fontWeight: 700, letterSpacing: 6 }}>MEMBER ID</div>
+          <div style={{ display: "flex", fontSize: 14, color: "rgba(255,255,255,0.82)", marginTop: 4 }}>Daffodil International University</div>
+        </div>
+
+        {/* Photo: 184 circle, 6 px white border, 4 px aqua ring outside */}
+        <div style={abs({ left: 44 - RING, top: 210 - RING, width: PHOTO + 2 * RING, height: PHOTO + 2 * RING, borderRadius: 9999, background: `${AQUA}0.6)`, alignItems: "center", justifyContent: "center" })}>
+          <div style={{ display: "flex", width: PHOTO, height: PHOTO, borderRadius: 9999, border: `${BORDER}px solid #FFFFFF`, background: "#FFFFFF", overflow: "hidden", alignItems: "center", justifyContent: "center" }}>
             {photo ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={photo} width={208} height={208} style={{ objectFit: "cover" }} alt="" />
+              <img src={photo} width={PHOTO - 2 * BORDER} height={PHOTO - 2 * BORDER} style={{ objectFit: "cover" }} alt="" />
             ) : (
-              <div style={{ fontSize: 80, color: "#E5E7EB", display: "flex" }}>{initials(d.name)}</div>
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={mark.url} width={Math.round(PHOTO * 0.78)} height={Math.round(PHOTO * 0.78 * (mark.height / mark.width))} alt="" />
             )}
           </div>
-          <div style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: d.name.length > 22 ? 40 : 48, lineHeight: 1.1, color: "#FFFFFF", display: "flex" }}>{d.name}</div>
-            <div style={{ fontSize: 26, color: "#5B9BFF", marginTop: 8, display: "flex" }}>{d.position ?? "Member"}</div>
-            <div style={{ fontSize: 34, letterSpacing: 2, marginTop: 18, fontFamily: "Noto Sans", display: "flex" }}>{d.memberCode}</div>
-            <div style={{ display: "flex", gap: 28, marginTop: 18, fontSize: 20, color: "#D1D5DB" }}>
-              <div style={{ display: "flex", flexDirection: "column" }}>
-                <span style={{ fontSize: 14, color: "#9CA3AF", letterSpacing: 2 }}>DEPARTMENT</span>
-                <span>{d.department}</span>
-              </div>
-              <div style={{ display: "flex", flexDirection: "column" }}>
-                <span style={{ fontSize: 14, color: "#9CA3AF", letterSpacing: 2 }}>BATCH</span>
-                <span>{d.batch}</span>
-              </div>
-              <div style={{ display: "flex", flexDirection: "column" }}>
-                <span style={{ fontSize: 14, color: "#9CA3AF", letterSpacing: 2 }}>STATUS</span>
-                <span style={{ color: statusColor }}>{d.status === "active" ? "Active" : "Alumni"}</span>
-              </div>
-            </div>
-            <div style={{ fontSize: 20, marginTop: 18, color: "#F5F6F8", display: "flex" }}>Valid until {d.validUntil}</div>
+        </div>
+
+        {/* Text block */}
+        <div style={abs({ left: 266, top: 200, width: NAME_MAX_W, flexDirection: "column" })}>
+          <div style={{ display: "flex", fontSize: nameSize, fontWeight: 700, letterSpacing: -0.5, lineHeight: 1.1, maxWidth: NAME_MAX_W, maxHeight: Math.ceil(nameSize * 1.1 * 2) + 2, overflow: "hidden", wordBreak: "break-word" }}>{d.name}</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10, maxWidth: NAME_MAX_W }}>
+            {d.positions.map((p) => (
+              <div key={p} style={{ display: "flex", padding: "5px 14px", borderRadius: 9999, background: `${AQUA}0.18)`, border: "1px solid rgba(143,240,232,0.6)", color: "#BFFAF5", fontSize: 16, fontWeight: 600 }}>{p}</div>
+            ))}
           </div>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", flexShrink: 0 }}>
-            <div style={{ display: "flex", background: "#FFFFFF", padding: 10, borderRadius: 16 }}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={qr} width={200} height={200} alt="" />
-            </div>
-            <div style={{ fontSize: 15, letterSpacing: 2, color: "#9CA3AF", marginTop: 10, display: "flex" }}>{d.verifyCode}</div>
+          <div style={{ display: "flex", marginTop: 18, fontSize: 28, fontWeight: 600, letterSpacing: 1.5 }}>{d.memberCode}</div>
+          <div style={{ display: "flex", gap: 40, marginTop: 20 }}>
+            {field("DEPARTMENT", d.department)}
+            {field("BATCH", d.batch)}
+            {field("STATUS", (
+              <div style={{ display: "flex", alignItems: "center" }}>
+                {status.dot && <div style={{ display: "flex", width: 10, height: 10, marginRight: 8, marginTop: 1, borderRadius: 9999, background: status.color }} />}
+                <span>{status.label}</span>
+              </div>
+            ), status.color)}
           </div>
+        </div>
+
+        {/* Valid until */}
+        <div style={abs({ left: 44, bottom: 118, fontSize: 16, color: "rgba(255,255,255,0.9)" })}>
+          Valid until&nbsp;<span style={{ fontWeight: 700, color: "#FFFFFF" }}>{d.validUntil}</span>
+        </div>
+
+        {/* QR + verify code */}
+        <div style={abs({ right: 44, top: 196, flexDirection: "column", alignItems: "center" })}>
+          <div style={{ display: "flex", width: 212, height: 212, padding: 16, borderRadius: 18, background: "#FFFFFF" }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={qr} width={180} height={180} alt="" />
+          </div>
+          <div style={{ display: "flex", marginTop: 12, fontFamily: "JetBrains Mono", fontSize: 13, fontWeight: 500, letterSpacing: 2.5, color: "rgba(255,255,255,0.85)" }}>{d.verifyCode}</div>
+        </div>
+
+        {/* Logo row, straight on the teal */}
+        <div style={abs({ left: 0, bottom: 0, width: 1012, height: 92, alignItems: "center", justifyContent: "space-around", padding: "0 60px" })}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={diuLogo.url} height={50} width={Math.round((50 / diuLogo.height) * diuLogo.width)} alt="" />
+          {divider}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={sweLogo.url} height={54} width={Math.round((54 / sweLogo.height) * sweLogo.width)} alt="" />
+          {divider}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={dsLabLogo.url} height={52} width={Math.round((52 / dsLabLogo.height) * dsLabLogo.width)} alt="" />
         </div>
       </div>
     ),
-    { ...CARD_SIZE },
+    { ...CARD_SIZE, fonts: cardFonts },
   );
   return Buffer.from(await img.arrayBuffer());
 }

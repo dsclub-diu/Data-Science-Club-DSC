@@ -2,8 +2,9 @@ import { CheckCircle2, GraduationCap, HelpCircle, ShieldX } from "lucide-react";
 import { VerifyForm } from "@/components/ec/verify-form";
 import { PersonAvatar } from "@/components/person-avatar";
 import { requireRoute } from "@/lib/auth";
+import { currentPositions, positionLabels } from "@/lib/card-positions";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { formatCalendarDate, formatMonthYear } from "@/lib/event-format";
-import { createClient } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
 
 export const metadata = { title: "Verify", robots: { index: false } };
@@ -38,6 +39,8 @@ export default async function Page({ params }: { params: Promise<{ code: string 
     if (error) throw new Error(`[verify] lookup failed: ${error.message}`);
     m = ((data ?? []) as Verified[])[0] ?? null;
   }
+  // Same positions as the ID card (current terms, Dhaka date); verify_member only returns the most senior one.
+  const positions = m ? positionLabels(await positionsByCode(m.member_code), m.status) : [];
   const b = BADGE[m?.status ?? "missing"];
   const Icon = b.icon;
 
@@ -53,7 +56,9 @@ export default async function Page({ params }: { params: Promise<{ code: string 
             <PersonAvatar name={m.full_name} src={m.photo_url} className="size-28 text-2xl" />
             <h1 className="mt-4 text-2xl font-bold">{m.full_name ?? "Unnamed member"}</h1>
             <p className="font-mono text-lg">{m.member_code}</p>
-            <p className="mt-1 text-muted-foreground">{m.position_name ?? "Member"}</p>
+            <ul aria-label="Position" className="mt-2 flex flex-wrap justify-center gap-1.5">
+              {positions.map((p) => <li key={p} className="rounded-full border border-brand-blue/40 bg-brand-blue/10 px-3 py-0.5 text-sm font-medium">{p}</li>)}
+            </ul>
             <dl className="mt-6 grid w-full grid-cols-2 gap-4 text-left text-sm sm:grid-cols-4">
               <Item label="Department" value={m.department} />
               <Item label="Batch" value={m.batch} />
@@ -83,4 +88,10 @@ function Item({ label, value }: { label: string; value: string }) {
       <dd className="font-medium">{value}</dd>
     </div>
   );
+}
+
+/** Member id by code (secret key; the page already checked the verify permission), then their current positions. */
+async function positionsByCode(code: string): Promise<string[]> {
+  const { data } = await createAdminClient().from("members").select("id").eq("member_code", code).maybeSingle();
+  return data?.id ? currentPositions(data.id as string) : [];
 }

@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { ArrowUpDown, Ban, Download, IdCard, MailPlus, MoreHorizontal, Pencil, QrCode, RotateCcw } from "lucide-react";
+import { ArrowUpDown, Ban, Download, IdCard, MailPlus, MoreHorizontal, Pencil, QrCode, RotateCcw, Send } from "lucide-react";
 import { toast } from "sonner";
-import { editMemberDetails, regenerateCards, resendWelcomeEmail, suspendMembers, unsuspendMember } from "@/app/(admin)/admin/members/actions";
+import { editMemberDetails, emailUpdatedIdCard, regenerateCards, resendWelcomeEmail, suspendMembers, unsuspendMember } from "@/app/(admin)/admin/members/actions";
 import { PersonAvatar } from "@/components/person-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -147,6 +147,7 @@ export function MemberTable({ rows, canEdit, canExport, roleSort }: {
                           <>
                             <DropdownMenuItem onSelect={() => run(() => regenerateCards([r.id], false))}><IdCard aria-hidden /> Regenerate card</DropdownMenuItem>
                             <DropdownMenuItem onSelect={() => run(() => regenerateCards([r.id], true))}><QrCode aria-hidden /> New QR code + email card</DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => run(() => emailUpdatedIdCard(r.id))}><Send aria-hidden /> Email updated ID card</DropdownMenuItem>
                             {r.status === "active" && <DropdownMenuItem onSelect={() => run(() => resendWelcomeEmail(r.id))}><MailPlus aria-hidden /> Resend welcome email</DropdownMenuItem>}
                             <DropdownMenuSeparator />
                             <DropdownMenuItem variant="destructive" onSelect={() => setSuspendIds([r.id])}><Ban aria-hidden /> Suspend…</DropdownMenuItem>
