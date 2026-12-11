@@ -1,7 +1,7 @@
 import { SideNav } from "@/components/side-nav";
 import { sideNavFor, type Access } from "@/lib/permissions";
 
-/** Layout for /dashboard/* and /admin/*: side navbar (drawer on phones) + page. Public pages never use it. */
+/** Layout for /dashboard/* and /admin/*: side navbar (md+; on phones it is in the navbar drawer) + page. Public pages never use it. */
 export function DashboardShell({ access, children }: { access: Access; children: React.ReactNode }) {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col md:flex-row md:gap-2 md:px-4">

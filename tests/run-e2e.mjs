@@ -50,7 +50,9 @@ const keep = args.includes("--keep");
 const dev = args.includes("--dev");
 const skipBuild = args.includes("--no-build");
 // Own output folders: never .next (build) or .next-dev (npm run dev), so a running dev server is unaffected.
-const DIST = dev ? ".next-e2e-dev" : ".next-e2e";
+// --webpack: build with webpack instead of turbopack (bundle-size comparisons); own output folder.
+const webpack = process.argv.includes("--webpack");
+const DIST = dev ? ".next-e2e-dev" : webpack ? ".next-e2e-webpack" : ".next-e2e";
 const filters = args.filter((a) => !a.startsWith("--"));
 const specs = readdirSync(E2E).filter((f) => /^\d\d-.*\.mjs$/.test(f)).sort()
   .filter((f) => !filters.length || filters.some((x) => f.includes(x)));
@@ -130,7 +132,7 @@ try {
     console.log(`Starting next dev on :${NEXT_PORT} (first page compiles can take a minute)…`);
   } else if (!skipBuild) {
     console.log("Building the app with test env (next build, ~1–2 min)…");
-    const b = spawnSync(process.execPath, [nextBin, "build", "--turbopack"], { cwd: ROOT, env: nextEnv, encoding: "utf8" });
+    const b = spawnSync(process.execPath, [nextBin, "build", ...(webpack ? [] : ["--turbopack"])], { cwd: ROOT, env: nextEnv, encoding: "utf8" });
     restoreProjectFiles();
     writeFileSync(join(OUT, "build.log"), (b.stdout ?? "") + (b.stderr ?? ""));
     if (b.status !== 0) throw new Error("next build failed; see tests/.output/build.log");

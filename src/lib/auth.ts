@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
+import { getMyMember } from "@/lib/membership-server";
 import { createClient } from "@/lib/supabase/server";
 import {
   ADMIN_ROUTES,
@@ -59,6 +60,9 @@ export const getSession = cache(async () => {
   } = await supabase.auth.getUser();
   if (!user) return { user: null, profile: null, access: NO_ACCESS };
 
+  // Start the member row now (same per-request cache as getMyMember), so pages
+  // that need it after the guard don't wait for a second round trip.
+  getMyMember(user.id).catch(() => {}); // errors surface where it's awaited
   const [{ data: profile }, { data: rawAccess }] = await Promise.all([
     supabase.from("profiles").select(PROFILE_COLUMNS).eq("id", user.id).single<Profile>(),
     supabase.rpc("my_access"),

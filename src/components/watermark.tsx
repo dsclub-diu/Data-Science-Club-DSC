@@ -22,8 +22,9 @@ export function Watermark() {
           preloaded: lazy images hidden with display:none are never fetched, so each visitor only
           downloads the one for their theme (~330 kB instead of ~670 kB on every page). */}
       <div className="wm-art">
-        <Image src="/brand/in-data-we-trust.png" alt="" width={1128} height={484} unoptimized className="block h-auto w-full dark:hidden" />
-        <Image src="/brand/in-data-we-trust-dark.png" alt="" width={1128} height={484} unoptimized className="hidden h-auto w-full dark:block" />
+        {/* lazy: the hidden theme variant (display:none) is then never downloaded. */}
+        <Image src="/brand/in-data-we-trust.png" alt="" width={1128} height={484} unoptimized loading="lazy" className="block h-auto w-full dark:hidden" />
+        <Image src="/brand/in-data-we-trust-dark.png" alt="" width={1128} height={484} unoptimized loading="lazy" className="hidden h-auto w-full dark:block" />
       </div>
     </div>
   );

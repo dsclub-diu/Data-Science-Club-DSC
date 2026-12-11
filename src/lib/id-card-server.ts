@@ -35,7 +35,7 @@ async function loadSource(memberId: string): Promise<Source | null> {
   if (!m || !m.member_code || (m.status !== "active" && m.status !== "alumni")) return null;
   const data: CardData = {
     name: (p?.full_name as string | null) || "DSC Member",
-    photoUrl: (m.photo_url as string | null) ?? (p?.avatar_url as string | null) ?? null,
+    photoUrl: (p?.avatar_url as string | null) || (m.photo_url as string | null) || null,
     memberCode: m.member_code as string,
     department: m.department as string,
     batch: m.batch as string,

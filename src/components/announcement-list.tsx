@@ -21,7 +21,7 @@ export function AnnouncementList({ items }: { items: Announcement[] }) {
   return (
     <div className="space-y-4">
       {items.map((a) => (
-        <article key={a.id} id={`a-${a.id}`} className={cn("glass scroll-mt-24 rounded-2xl p-5 sm:p-6", a.pinned && "ring-1 ring-brand-green/40")}>
+        <article key={a.id} id={`a-${a.id}`} className={cn("glass scroll-mt-28 rounded-2xl p-5 sm:p-6", a.pinned && "ring-1 ring-brand-green/40")}>
           <Meta a={a} />
           <h2 className="mt-2 text-xl font-semibold">{a.title}</h2>
           <div className="md-prose mt-3" dangerouslySetInnerHTML={{ __html: renderMarkdown(a.body) }} />

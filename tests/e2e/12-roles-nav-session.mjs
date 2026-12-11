@@ -120,20 +120,75 @@ await guard(2, `/ec/verify/${code}`, `/dashboard/verify/${code}`, "printed QR co
 // ---------- pending overview
 { const p = await page(4); await go(p, "/dashboard"); const t = await text(p); ok("pending overview shows application status", t.includes("Your application status") && /TrxID/.test(t)); await shot(p, "s12-pending-overview", false); await close(p); }
 
-// ---------- mobile drawer
-{
+// ---------- mobile menu (navbar hamburger: site links + side nav in /dashboard and /admin)
+const BTN = "[data-testid=mobile-menu-button]", MENU = "[data-testid=mobile-menu]";
+const menuOpen = (p) => p.$eval(BTN, (b) => b.getAttribute("aria-expanded") === "true");
+const openMenu = async (p) => { await p.click(BTN); await p.waitForSelector(`${MENU}[data-state=open]`); await sleep(300); };
+const menuGone = (p) => p.waitForFunction((m) => !document.querySelector(m), { timeout: 5000 }, MENU).then(() => true, () => false);
+{ // signed out, public page
+  const p = await page(null, { width: 375, height: 800 }); await go(p, "/events");
+  ok("mobile: desktop links hidden", await p.$eval("header nav ul", (u) => u.offsetParent === null));
+  ok("mobile: hamburger visible, collapsed", (await p.$eval(BTN, (b) => b.offsetParent !== null)) && !(await menuOpen(p)));
+  await openMenu(p);
+  const ctl = await p.$eval(BTN, (b) => b.getAttribute("aria-controls"));
+  ok("aria-expanded=true + aria-controls points at the menu", (await menuOpen(p)) && ctl && (await p.$eval(MENU, (m) => m.id)) === ctl);
+  const links = await p.$$eval(`${MENU} nav a`, (as) => as.map((a) => ({ t: a.textContent.trim(), h: a.getBoundingClientRect().height, cur: a.getAttribute("aria-current") })));
+  ok(`all links, 48px+ tap targets (${links.map((l) => `${l.t}:${Math.round(l.h)}`).join(",")})`, ["Committee", "Events", "Gallery", "Join Us"].every((t) => links.some((l) => l.t === t)) && links.every((l) => l.h >= 48));
+  ok("active page highlighted", links.find((l) => l.t === "Events")?.cur === "page" && links.filter((l) => l.cur).length === 1);
+  ok("theme toggle + Sign in in the menu", !!(await p.$(`${MENU} button[aria-label="Change theme"]`)) && (await text(p, MENU)).includes("Sign in"));
+  ok("body scroll locked while open", await p.evaluate(() => getComputedStyle(document.body).overflow === "hidden" || document.body.hasAttribute("data-scroll-locked")));
+  await shot(p, "s12-mobile-menu-public", false);
+  await p.keyboard.press("Escape");
+  ok("Esc closes", (await menuGone(p)) && !(await menuOpen(p)));
+  ok("scroll unlocked after close", await p.evaluate(() => getComputedStyle(document.body).overflow !== "hidden"));
+  await openMenu(p); await p.mouse.click(187, 780);
+  ok("outside tap closes", await menuGone(p));
+  await openMenu(p); await click(p, "Gallery", MENU);
+  await p.waitForFunction(() => location.pathname === "/gallery", { timeout: 20000 });
+  ok("link tap navigates and closes", await menuGone(p));
+  await close(p);
+}
+{ // signed in, dashboard: side nav inside the same menu
   const p = await page(2, { width: 375, height: 800 }); await go(p, "/dashboard");
   ok("mobile: no desktop side nav visible", !(await p.$eval("aside", (a) => a.offsetParent !== null)));
-  await click(p, "Dashboard menu"); await p.waitForSelector('[role=dialog] nav[aria-label="Dashboard"]');
+  ok("avatar next to the hamburger", !!(await p.$('header button[aria-label="Account menu"]')));
+  await openMenu(p);
   await shot(p, "s12-mobile-drawer", false);
-  const items = await p.$$eval('[role=dialog] nav a', (as) => as.map((a) => a.textContent.trim()));
-  ok("drawer lists GS items", items.includes("Approvals") && items.includes("Audit log") && !items.includes("Super admins"));
-  await click(p, "Approvals", "[role=dialog]");
-  await p.waitForFunction(() => location.pathname === "/dashboard/approvals" && !document.querySelector("[role=dialog]"), { timeout: 20000 });
-  ok("drawer navigates and closes", true);
+  const items = await p.$$eval(`${MENU} nav[aria-label="Dashboard"] a`, (as) => as.map((a) => a.textContent.trim()));
+  ok("menu lists GS dashboard items", items.includes("Approvals") && items.includes("Audit log") && !items.includes("Super admins"));
+  ok("site links too, with Dashboard instead of Join Us", (await text(p, `${MENU} nav[aria-label="Site"]`)).includes("Dashboard") && !(await text(p, MENU)).includes("Join Us"));
+  ok("Sign out in the menu", (await text(p, MENU)).includes("Sign out"));
+  await click(p, "Approvals", MENU);
+  await p.waitForFunction(() => location.pathname === "/dashboard/approvals", { timeout: 20000 });
+  ok("side-nav item navigates and closes", await menuGone(p));
   const over = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   ok("mobile: no horizontal overflow", !over);
   await close(p);
+}
+{ // desktop: no hamburger
+  const p = await page(2); await go(p, "/dashboard");
+  ok("desktop: hamburger hidden, side nav shown", (await p.$eval(BTN, (b) => b.offsetParent === null)) && (await p.$eval("aside", (a) => a.offsetParent !== null)));
+  await close(p);
+}
+
+// ---------- speed: click feedback, session API, static committee terms
+{
+  const p = await page(2); await go(p, "/dashboard");
+  await p.evaluate(() => { window.__sawBar = false; new MutationObserver(() => { if (document.querySelector("[data-nav-progress][data-active=true]")) window.__sawBar = true; }).observe(document.body, { subtree: true, attributes: true }); });
+  await p.click('aside a[href="/dashboard/profile"]');
+  await p.waitForFunction(() => location.pathname === "/dashboard/profile", { timeout: 20000 });
+  ok("progress bar shows on a page switch", await p.evaluate(() => window.__sawBar));
+  await p.waitForFunction(() => document.querySelector("[data-nav-progress]")?.dataset.active === "false", { timeout: 5000 });
+  ok("progress bar finishes", true);
+  const view = await p.evaluate(() => fetch("/api/session").then(async (r) => ({ cc: r.headers.get("cache-control"), j: await r.json() })));
+  ok("session API: signed in, private", view.j.signedIn === true && view.j.cta.kind === "dashboard" && /no-store/.test(view.cc ?? ""));
+  ok("session API sets the signed idle-setting cookie", (await p.cookies()).some((c) => c.name === "dsc_idle_setting" && c.httpOnly && /^\d+\./.test(c.value)));
+  await close(p);
+  const anon = await (await fetch(`${BASE}/api/session`)).json();
+  ok("session API: signed out without cookies", anon.signedIn === false);
+  const q = await page(null); await go(q, "/committee?term=2025-26");
+  ok("/committee?term= still works (served by the static term page)", q.url().endsWith("/committee?term=2025-26") && (await text(q)).includes("The 2025-26 committee"));
+  await close(q);
 }
 
 // ---------- settings: fee/bKash -> join page; idle minutes saved

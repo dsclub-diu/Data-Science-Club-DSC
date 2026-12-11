@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { safeNextPath } from "@/lib/permissions";
 import { LAST_ACTIVE_COOKIE } from "@/lib/session-policy";
+import { IDLE_SETTING_COOKIE, idleCookieOptions, signIdleSetting } from "@/lib/idle-cookie";
+import { getSiteSettings } from "@/lib/membership-server";
 
 /** OAuth redirect target: exchanges the ?code for a session cookie. */
 export async function GET(request: Request) {
@@ -18,6 +20,9 @@ export async function GET(request: Request) {
       (await cookies()).set(LAST_ACTIVE_COOKIE, String(Date.now()), {
         path: "/", sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 8 * 86_400,
       });
+      // The idle limit for middleware (signed; no database call there).
+      const signed = await signIdleSetting((await getSiteSettings()).idle_timeout_minutes);
+      if (signed) (await cookies()).set(IDLE_SETTING_COOKIE, signed, idleCookieOptions);
       // Behind a proxy/load balancer (e.g. Vercel) the public host differs.
       const forwardedHost = request.headers.get("x-forwarded-host");
       const isLocal = process.env.NODE_ENV === "development";

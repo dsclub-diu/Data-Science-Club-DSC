@@ -8,6 +8,7 @@ npm run test:e2e                # browser: builds the app, runs all specs (~20â€
 npm run test:e2e -- 04 12       # only specs whose file name contains 04 or 12
 npm run test:e2e -- --no-build  # reuse the last e2e build (after changing only tests)
 npm run test:e2e -- --keep      # leave the app + stand-in running afterwards to poke around
+npm run test:e2e -- --webpack   # build with webpack instead of turbopack (.next-e2e-webpack), e.g. to compare bundles
 npm run test:e2e -- --dev       # use `next dev` instead (no build, but first compiles can swallow clicks)
 ```
 

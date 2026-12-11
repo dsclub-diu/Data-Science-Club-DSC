@@ -47,7 +47,14 @@ export async function page(n, { scheme = "dark", width = 1440, height = 1000 } =
   return p;
 }
 /** Run SQL on the stand-in as superuser (bypasses RLS). */
-export const sql = async (s, params = []) => (await fetch(`${MOCK}/__sql`, { method: "POST", body: JSON.stringify({ sql: s, params }) })).json();
+/** Drop the app's static public pages (ISR): the specs change the database directly. */
+export const purgePublic = () => fetch(`${BASE}/api/e2e/revalidate`, { method: "POST" }).catch(() => {});
+await purgePublic(); // each spec starts on a freshly seeded database
+export const sql = async (s, params = []) => {
+  const rows = await (await fetch(`${MOCK}/__sql`, { method: "POST", body: JSON.stringify({ sql: s, params }) })).json();
+  if (!/^\s*select\b[^(]*$/i.test(s)) await purgePublic(); // anything that may write (plain selects don't)
+  return rows;
+};
 export const go = async (p, path) => { const r = await p.goto(BASE + path, { waitUntil: "networkidle0", timeout: 90000 }); return r.status(); };
 export const shot = (p, name, full = true) => p.screenshot({ path: `shots/${name}.png`, fullPage: full });
 export const text = (p, sel = "main") => p.$eval(sel, (e) => e.innerText.replace(/\s+/g, " ").trim());

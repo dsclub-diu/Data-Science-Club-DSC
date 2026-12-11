@@ -63,7 +63,8 @@ export async function setAvatar(url: string | null): Promise<ActionResult> {
   const stale = (files ?? []).map((f) => `${user.id}/${f.name}`).filter((p) => p !== keep);
   if (stale.length) await supabase.storage.from("avatars").remove(stale);
   await refreshCard(user.id);
-  revalidatePath("/", "layout");
+  revalidatePath("/dashboard", "layout");
+  revalidatePath("/admin", "layout");
   revalidatePublic("committee", "home");
   return { ok: true, message: url ? "Photo updated." : "Photo removed. Your Google photo is used again." };
 }
@@ -77,7 +78,8 @@ export async function choosePhoto(useClubPhoto: boolean): Promise<ActionResult> 
   if (error) return { ok: false, message: friendlyDbError(error) };
   await deleteUnusedAvatar(unused as string | null);
   await refreshCard(user.id);
-  revalidatePath("/", "layout");
+  revalidatePath("/dashboard", "layout");
+  revalidatePath("/admin", "layout");
   revalidatePublic("committee", "home");
   return { ok: true, message: useClubPhoto ? "Now using the club's photo." : "Kept your photo." };
 }

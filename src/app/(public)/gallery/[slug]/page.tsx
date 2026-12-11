@@ -9,6 +9,13 @@ import { getAlbumBySlug, getAlbumPhotos } from "@/lib/gallery";
 
 type Props = { params: Promise<{ slug: string }> };
 
+// Rendered on first visit, then cached (ISR); edits call revalidatePublic() (src/lib/public-cache.ts).
+export const revalidate = 60;
+export const dynamicParams = true;
+export async function generateStaticParams() {
+  return [];
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const album = await getAlbumBySlug((await params).slug);
   if (!album) return { title: "Album not found" };

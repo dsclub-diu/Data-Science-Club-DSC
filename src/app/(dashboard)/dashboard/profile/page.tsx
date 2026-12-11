@@ -2,6 +2,7 @@ import { AvatarUploader } from "@/components/profile/avatar-uploader";
 import { PersonAvatar } from "@/components/person-avatar";
 import { ProfileForm } from "@/components/profile/profile-form";
 import { requireRoute } from "@/lib/auth";
+import { displayAvatar } from "@/lib/avatar";
 import { getMyMember } from "@/lib/membership-server";
 import type { Interest } from "@/lib/membership";
 
@@ -10,7 +11,7 @@ export const metadata = { title: "Profile" };
 export default async function Page() {
   const { user, profile, access } = await requireRoute("/dashboard/profile");
   const member = await getMyMember(user.id);
-  const photo = profile?.avatar_url ?? null;
+  const photo = displayAvatar(profile, user);
 
   return (
     <main className="mx-auto w-full max-w-3xl space-y-6 px-4 py-10">

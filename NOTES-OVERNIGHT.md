@@ -657,3 +657,74 @@ Where it came from:
 ### Remaining cost not addressed
 Each signed-in request still calls `auth.getUser()` twice: once in the middleware, then again for the page (`getSession`, cached per request). Removing one call means trusting the JWT in one place (`getClaims()`), which is a security decision, so I didn't change it.
 
+
+## Mobile menu + speed pass (2026-12-12)
+
+### How it was measured
+Both runs used the same setup: the e2e production build (`next build --turbopack`, `next start`) against the local Supabase stand-in, on this Windows machine.
+- **Lighthouse 13.8:** run via `npx`, mobile form factor, default simulated throttling (Slow 4G, 4× CPU). Median of 2 runs per route.
+- **Signed-in routes:** `/dashboard` and `/dashboard/id-card` are loaded as Rakib (GS) with a session cookie.
+- **Click test:** puppeteer, 4× CPU slowdown with 40 ms latency. It measures time from a real click to the first visible feedback (progress bar, skeleton or URL change), and to the new page's content being in `<main>`. INP is the longest Event Timing entry for that click.
+- **What the numbers mean:** TTFB here is local, so it shows server work, not network distance. In production, add the round trip to Vercel, and for dynamic pages the Supabase calls (Singapore).
+- **INP:** Lighthouse doesn't measure INP when it only loads a page, so it comes from the click test.
+
+### Lighthouse (mobile), before → after
+
+| Route | Score | TTFB ms | FCP ms | LCP ms | TBT ms | JS KB (transfer) |
+|---|---|---|---|---|---|---|
+| / | 70 → 70 | 19 → 3 | 796 → 1055 | 7356 → 7430 | 261 → 270 | 329 → 328 |
+| /committee | 87 → 94 | 7 → 3 | 1206 → 1057 | 3185 → 2963 | 3 → 2 | 201 → 208 |
+| /events | 89 → 94 | 7 → 3 | 1057 → 1056 | 3035 → 2967 | 1 → 3 | 198 → 202 |
+| /dashboard | 89 → 89 | 20 → 17 | 774 → 785 | 3837 → 3063 | 5 → 5 | 202 → 212 |
+| /dashboard/id-card | 89 → 89 | 18 → 16 | 774 → 753 | 3757 → 3755 | 0 → 8 | 203 → 213 |
+
+### Page switches (click test), before → after
+
+| Navigation | Feedback ms | Content ms | INP ms |
+|---|---|---|---|
+| / → /committee | 85 → 7 | 362 → 108 | 88 → 88 |
+| /committee → /events | 84 → 6 | 135 → 62 | 32 → 24 |
+| /dashboard → /dashboard/id-card | 63 → 7 | 353 → 411 | 24 → 32 |
+| /dashboard/id-card → /dashboard/profile | 63 → 11 | 482 → 474 | 24 → 40 |
+| /dashboard/profile → /admin/members | 76 → 6 | 230 → 298 | 72 → 32 |
+
+### Reading the numbers
+- **Click feedback** now arrives within one frame (about 5–11 ms) everywhere. Before it took 60–85 ms.
+- **Public pages** are static/ISR, so switching between them is 60–110 ms. Their TTFB no longer depends on Supabase at all.
+- **Dashboard/admin switches** are about 0.3–0.5 s locally, about the same as before: the server render (getUser + queries) dominates. Hover/touch prefetch hides part of that for real users. The click test can't show it, because puppeteer hovers only milliseconds before clicking.
+- **LCP on `/`** is the three.js hero after its loader. Neither change touched it.
+- **FCP on `/`** went up in the simulated run (796 → 1055 ms). It now matches the other static pages; I didn't dig further.
+- **JS per page:** turbopack already tree-shook Radix, so `optimizePackageImports: ["radix-ui"]` only helps webpack builds. The webpack build is not smaller in transfer: I measured it with `npm run test:e2e -- --webpack`, and it sends the same ~209 KB. The new client pieces (session store, progress bar, prefetch links) cost about 5–10 KB per page. The drawer and the idle/photo dialogs are lazy-loaded.
+- **three.js** is only in a lazy chunk loaded by the hero on `/`. Checked with `ANALYZE=true npx next build` (`.next/analyze/client.html`) and the build manifest: no route lists it.
+
+### Changes
+- **Mobile menu:**
+  - Under md, a hamburger next to the avatar opens `MobileNavDrawer`, a frosted panel sliding down from the top.
+  - It holds all links (48 px+), the active page highlighted, the theme toggle and Sign in/Sign out. On `/dashboard` and `/admin` it also holds the side nav, so the old "Dashboard menu" button is gone.
+  - It closes on link tap, outside tap, Esc and route change. Body scroll is locked while it's open, the slide takes 200 ms, and the button sets `aria-expanded`/`aria-controls`. Tested in e2e spec 12.
+- **Static public pages:** the root layout, navbar and footer no longer read cookies.
+  - Signed-in UI comes from `useSessionView()`: `/api/session`, or handed over by the dashboard/admin layouts. With no auth cookie there's no request at all.
+  - `/`, `/committee`, `/events`, `/gallery`, `/announcements` and the `[slug]`/term pages use ISR with `revalidate = 60`.
+  - `revalidatePublic()` now also revalidates the static paths. Sign-out and profile/photo/settings actions no longer call `revalidatePath("/", "layout")`, which would drop every static page.
+- **Middleware:** no database calls.
+  - Before, it ran `getUser()` (a network call to Supabase Auth) and the `my_access` RPC on every request, and a `site_settings` query for idle checks.
+  - Now it uses `auth.getSession()` (cookie only; Supabase Auth is called just when a token needs refreshing). Visitors without an auth cookie skip Supabase entirely.
+  - Permissions are checked by the layouts and pages (they already were) and by RLS.
+  - The idle setting comes from a signed httpOnly cookie.
+- **Feedback on click:**
+  - `NavProgress` top bar.
+  - A `loading.tsx` in every page folder (24 added; not `/`, the hero has its own loader).
+  - `PrefetchLink` in the navbar, drawer and side nav: viewport prefetch, plus a full prefetch on hover, touchstart or focus. `staleTimes.static` is 30 s, so prefetched dashboard data is never older than that.
+- **Server:**
+  - `getSession()` stays one cached lookup per request. It now also starts the `members` row in parallel, which removes the guard → `getMyMember` waterfall on dashboard pages.
+- **Images:**
+  - AVIF/WebP formats.
+  - Google photos may go through the optimiser.
+  - Home gallery strip is lazy.
+  - The hidden theme variant of the watermark is no longer downloaded (`loading="lazy"` on a `display:none` image).
+  - `priority` stays on the logo, the event cover and the open lightbox photo only.
+- **Indexes:** migration `20261212000025_hot_query_indexes.sql`.
+  - Caller's terms by member + dates (has_permission / my_access).
+  - Partial indexes for the mail queue's pending/sending scans.
+  - Super admins.
+- **Region:** the Supabase project is in **ap-southeast-1 (Singapore)**, according to `supabase/.temp/pooler-url`. Set the Vercel Function Region to `sin1` to match.

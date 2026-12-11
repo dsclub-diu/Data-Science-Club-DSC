@@ -12,6 +12,13 @@ import { getAlbumsForEvent } from "@/lib/gallery";
 
 type Props = { params: Promise<{ slug: string }> };
 
+// Rendered on first visit, then cached (ISR); edits call revalidatePublic() (src/lib/public-cache.ts).
+export const revalidate = 60;
+export const dynamicParams = true;
+export async function generateStaticParams() {
+  return [];
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const event = await getEventBySlug((await params).slug);
   if (!event) return { title: "Event not found" };

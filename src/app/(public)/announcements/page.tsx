@@ -4,6 +4,9 @@ import { getAnnouncements } from "@/lib/announcements";
 
 export const metadata = { title: "Announcements", description: "News from the Data Science Club, DIU." };
 
+// Static, refreshed at most every 60 s; edits call revalidatePublic() (src/lib/public-cache.ts).
+export const revalidate = 60;
+
 export default async function Page() {
   const items = await getAnnouncements(100, { publicOnly: true });
   return (

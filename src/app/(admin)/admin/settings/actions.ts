@@ -51,7 +51,8 @@ export async function saveSessionSettings(input: z.input<typeof sessionSchema>):
   const { data, error } = await supabase.from("site_settings").update(p.data).eq("id", true).select("id");
   if (error) return { ok: false, message: friendlyDbError(error) };
   if (!data?.length) return { ok: false, message: "Not allowed." };
-  revalidatePath("/", "layout");
+  revalidatePath("/dashboard", "layout");
+  revalidatePath("/admin", "layout"); // the idle limit reaches clients via /api/session and these layouts
   return { ok: true, message: `Idle sign-out set to ${p.data.idle_timeout_minutes} minutes.` };
 }
 

@@ -27,7 +27,9 @@ await p.keyboard.press("Escape"); await sleep(400);
 // tabs
 const tabs = await p.$$eval('nav[aria-label="Committee terms"] a', (as) => as.map((a) => a.textContent));
 ok(`tabs ${tabs}`, tabs[0] === "Current" && tabs.includes("2025-26"));
-await Promise.all([p.waitForNavigation({ waitUntil: "networkidle0" }), p.click('nav[aria-label="Committee terms"] a[href*="2025-26"]')]);
+// Client-side switch to the static term page (its loading skeleton may show first): wait for the content.
+await p.click('nav[aria-label="Committee terms"] a[href*="2025-26"]');
+await p.waitForFunction(() => location.search.includes("term=2025-26") && document.querySelector("main h1")?.textContent.includes("2025-26"), { timeout: 30000 }).catch(() => {});
 const t = await text(p);
 ok("past term shows its people", t.includes("The 2025-26 committee") && t.includes("Arif Chowdhury") && t.includes("Mahin Hasan") && !t.includes("Nusrat Jahan"));
 ok("bogus term falls back to current", (await go(p, "/committee?term=1999"), (await text(p)).includes("Meet the committee")));

@@ -26,8 +26,9 @@ type LoaderPhase = "loading" | "fading" | "gone";
  * brain -> "IN DATA we trust" transition (0.42 viewport). The section is sized
  * so the first content panel's top edge sits exactly at the bottom of the
  * screen at scroll 0: it starts sliding up over the hero the moment the brain
- * starts breaking apart. (Height = 100dvh + 4.25rem pull-up - the panel's top
- * margin: my-16 = 4rem, md:my-24 = 6rem, in app/(public)/page.tsx.) Once formed, the fixed
+ * starts breaking apart. (Height = 100dvh + pull-up (navbar pt-3 + h-16 = 4.75rem;
+ * md: pt-3 + 76px = 5.5rem) - the panel's top margin: my-16 = 4rem,
+ * md:my-24 = 6rem, in app/(public)/page.tsx.) Once formed, the fixed
  * site watermark takes over the artwork in place (the stage hides) and settles
  * into the faint watermark over the next 0.4 viewport.
  */
@@ -53,8 +54,8 @@ export function Hero() {
     <section
       ref={sectionRef}
       aria-label="Data Science Club"
-      // Pull up under the sticky navbar (pt-3 + h-14) so the stage is full-bleed.
-      className="group/hero relative -mt-[4.25rem] h-[calc(100dvh+0.25rem)] md:h-[calc(100dvh-1.75rem)] [--ink:#0B0D12] [--void:#F5F6F8] dark:[--ink:#FFFFFF] dark:[--void:#07080C]"
+      // Pull up under the sticky navbar (pt-3 + its height) so the stage is full-bleed.
+      className="group/hero relative -mt-[4.75rem] h-[calc(100dvh+0.75rem)] md:-mt-[5.5rem] md:h-[calc(100dvh-0.5rem)] [--ink:#0B0D12] [--void:#F5F6F8] dark:[--ink:#FFFFFF] dark:[--void:#07080C]"
     >
       <div
         className={

@@ -1,3 +1,4 @@
+import { CtaLink } from "@/components/session-ui";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, CalendarDays, Images, Megaphone, UserPlus, Users } from "lucide-react";
@@ -88,11 +89,11 @@ export function GalleryStrip({ photos }: { photos: StripPhoto[] }) {
     <section aria-labelledby="gal-h">
       <SectionHead id="gal-h" icon={Images} title="Gallery" href="/gallery" linkText="All albums" />
       <ul className="glass flex snap-x gap-3 overflow-x-auto rounded-2xl p-3 [scrollbar-width:thin]">
-        {photos.map((p, i) => (
+        {photos.map((p) => (
           <li key={p.id} className="shrink-0 snap-start">
             <Link href={`/gallery/${p.album_slug}`} className="block overflow-hidden rounded-xl focus-visible:outline-2 focus-visible:outline-ring">
               <Image src={p.image_url} alt={p.alt} width={p.width && p.height ? Math.round((p.width / p.height) * 200) : 300} height={200}
-                sizes="300px" loading={i < 4 ? "eager" : "lazy"} unoptimized={!canOptimizeImage(p.image_url)}
+                sizes="300px" loading="lazy" unoptimized={!canOptimizeImage(p.image_url)}
                 className="h-40 w-auto max-w-none object-cover transition-transform duration-500 hover:scale-[1.03] motion-reduce:transition-none sm:h-48" />
             </Link>
           </li>
@@ -102,14 +103,14 @@ export function GalleryStrip({ photos }: { photos: StripPhoto[] }) {
   );
 }
 
-export function JoinSection({ block, cta }: { block?: HomeBlock; cta: { href: string; label: string; kind: "join" | "application" | "dashboard" } }) {
+export function JoinSection({ block }: { block?: HomeBlock }) {
   return (
     <section aria-labelledby="join-h" className="glass relative overflow-hidden rounded-2xl p-8 text-center md:p-12">
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-br from-brand-green/15 via-transparent to-brand-blue/15" />
       <div className="relative">
         <h2 id="join-h" className="text-3xl font-bold md:text-4xl">{block?.title ?? "Join the club"}</h2>
         {block?.body && <div className="md-prose mx-auto mt-4 max-w-2xl text-base text-muted-foreground" dangerouslySetInnerHTML={{ __html: renderMarkdown(block.body) }} />}
-        <Button asChild size="lg" className="mt-6"><Link href={cta.href}><UserPlus aria-hidden /> {cta.label}</Link></Button>
+        <Button asChild size="lg" className="mt-6"><CtaLink before={<><UserPlus aria-hidden /> </>} /></Button>
       </div>
     </section>
   );

@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
  * public/DSC.png is 500×488 with transparent margins; the artwork itself sits in
  * the box x 45–452, y 162–323 (408×162). The image is drawn at its true ratio
  * (never stretched) and the empty margins are cropped with CSS, so the visible
- * logo gets the full 28px (mobile) / 34px (desktop) height. The file is unchanged.
+ * logo gets the full 36px (mobile) / 44px (desktop) height. The file is unchanged.
  * If the PNG is ever re-exported trimmed, update these numbers.
  */
 const IMG = { w: 500, h: 488 };
@@ -18,7 +18,7 @@ export function SiteLogo({ className }: { className?: string }) {
     <Link
       href="/"
       aria-label="Data Science Club DIU, home"
-      className={cn("relative block h-7 shrink-0 overflow-hidden md:h-[34px]", className)}
+      className={cn("relative block h-9 shrink-0 overflow-hidden md:h-11", className)}
       style={{ aspectRatio: `${ART.w} / ${ART.h}` }}
     >
       <Image
@@ -27,8 +27,8 @@ export function SiteLogo({ className }: { className?: string }) {
         width={IMG.w}
         height={IMG.h}
         priority
-        // Rendered ~86×84 CSS px for the whole canvas on desktop (≈105 px wide incl. margins); 2× screens get 256w.
-        sizes="(min-width: 768px) 105px, 86px"
+        // Whole canvas incl. margins: ≈136 px wide on desktop (44 px art height), ≈111 px on phones.
+        sizes="(min-width: 768px) 136px, 111px"
         className="absolute h-auto max-w-none select-none"
         style={{
           width: `${(IMG.w / ART.w) * 100}%`,

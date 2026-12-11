@@ -45,7 +45,7 @@ export function AnnouncementManager({ items, userId, canModerate, canEmail, canE
 
   return (
     <>
-      <form id="composer" className="glass scroll-mt-24 space-y-5 rounded-2xl p-4 sm:p-6" onSubmit={(e) => {
+      <form id="composer" className="glass scroll-mt-28 space-y-5 rounded-2xl p-4 sm:p-6" onSubmit={(e) => {
         e.preventDefault();
         run(() => saveAnnouncement(editingId, { title, body, audience, pinned }, sendEmail ? mailTo : null), reset);
       }}>

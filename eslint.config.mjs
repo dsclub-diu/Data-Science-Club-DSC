@@ -19,6 +19,7 @@ const eslintConfig = [
       ".next-dev-webpack/**",
       ".next-e2e/**",
       ".next-e2e-dev/**",
+      ".next-e2e-webpack/**",
       "out/**",
       "build/**",
       "next-env.d.ts",

@@ -5,9 +5,8 @@ import {
   AboutSection, AnnouncementsSection, CommitteeSection, EventsSection, GalleryStrip, JoinSection,
 } from "@/components/home/sections";
 import { Button } from "@/components/ui/button";
-import { getSession } from "@/lib/auth";
 import { getHomeData } from "@/lib/home";
-import { joinCta } from "@/lib/permissions";
+import { CtaLink } from "@/components/session-ui";
 
 const PILLARS = [
   { icon: BarChart3, title: "Analytics", body: "Hands-on workshops in Python, SQL and visualization." },
@@ -15,9 +14,11 @@ const PILLARS = [
   { icon: Users, title: "Community", body: "Study groups, mentors and peers who love data." },
 ];
 
+// Static, refreshed at most every 60 s; edits call revalidatePublic() (src/lib/public-cache.ts).
+export const revalidate = 60;
+
 export default async function HomePage() {
-  const [home, { user, access }] = await Promise.all([getHomeData(), getSession()]);
-  const cta = joinCta(!!user, access);
+  const home = await getHomeData();
   return (
     <>
       <Hero />
@@ -34,7 +35,7 @@ export default async function HomePage() {
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Button asChild size="lg">
-              <Link href={cta.href}>{cta.label} <ArrowRight /></Link>
+              <CtaLink after={<> <ArrowRight /></>} />
             </Button>
             <Button asChild size="lg" variant="outline" className="glass">
               <Link href="/events">Upcoming events</Link>
@@ -57,7 +58,7 @@ export default async function HomePage() {
           <CommitteeSection committee={home.committee} />
           <GalleryStrip photos={home.strip} />
           <EventsSection id="past-h" title="Past events" events={home.past} past />
-          <JoinSection block={home.blocks.join_cta} cta={cta} />
+          <JoinSection block={home.blocks.join_cta} />
         </div>
       </main>
     </>

@@ -11,7 +11,7 @@ const db = new PGlite();
 await db.exec(`
 create role anon; create role authenticated; create role service_role bypassrls;
 create schema auth; grant usage on schema auth to anon, authenticated, service_role;
-create table auth.users (id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb default '{}');
+create table auth.users (id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb default '{}', last_sign_in_at timestamptz);
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 grant execute on function auth.uid() to anon, authenticated, service_role;
 grant usage on schema public to anon, authenticated, service_role;
@@ -935,6 +935,35 @@ await throws("member can't upload a card", () => as(mk.m1, () => q(`insert into 
   await q(`delete from committee_terms where member_id = any($1)`, [[ec, bare, has]]);
 }
 
+// --- 024: Google photo on sign-up (blank avatar_url doesn't hide picture), every sign-in, backfill
+{
+  const P = (n) => `https://lh3.googleusercontent.com/a/${n}=s96-c`;
+  const pic = (id) => q(`select avatar_url, google_avatar_url from profiles where id=$1`, [id]).then((r) => r[0]);
+  const u1 = (await q(`insert into auth.users (email, raw_user_meta_data) values ('pic1@x.test', $1) returning id`, [{ name: "Pic One", avatar_url: "", picture: P("one") }]))[0].id;
+  ok("024: sign-up uses picture when avatar_url is blank", (await pic(u1)).avatar_url === P("one") && (await pic(u1)).google_avatar_url === P("one"));
+  const u2 = (await q(`insert into auth.users (email, raw_user_meta_data) values ('pic2@x.test', '{}') returning id`))[0].id;
+  ok("024: sign-up without a photo -> null (initials)", (await pic(u2)).avatar_url === null);
+  // Photo appears in metadata without the column being touched by the sign-in update: simulate an out-of-band change, then a sign-in.
+  await q(`alter table auth.users disable trigger on_auth_user_photo_sync`);
+  await q(`update auth.users set raw_user_meta_data = $2 where id=$1`, [u2, { picture: P("two") }]);
+  await q(`alter table auth.users enable trigger on_auth_user_photo_sync`);
+  ok("024: (stale until sign-in)", (await pic(u2)).avatar_url === null);
+  await q(`update auth.users set last_sign_in_at = now() where id=$1`, [u2]);
+  ok("024: every sign-in refreshes the Google photo", (await pic(u2)).avatar_url === P("two"));
+  await q(`update auth.users set raw_user_meta_data = $2 where id=$1`, [u2, { avatar_url: P("three"), picture: P("two") }]);
+  ok("024: avatar_url preferred over picture", (await pic(u2)).avatar_url === P("three"));
+  // The migration's backfill statement fills profiles with no Google photo.
+  await q(`alter table auth.users disable trigger on_auth_user_photo_sync`);
+  await q(`update auth.users set raw_user_meta_data = $2 where id=$1`, [u1, { picture: P("back") }]);
+  await q(`alter table auth.users enable trigger on_auth_user_photo_sync`);
+  await q(`update profiles set google_avatar_url = null where id=$1`, [u1]);
+  ok("024: (emptied)", (await pic(u1)).avatar_url === null);
+  const sqlText = (await import("node:fs")).readFileSync(new URL("../../supabase/migrations/20261212000024_google_avatar_refresh.sql", import.meta.url), "utf8");
+  await db.exec(sqlText);
+  ok("024: backfill fills empty avatars from auth.users metadata", (await pic(u1)).avatar_url === P("back"));
+  ok("024: migration is re-runnable and keeps others", (await pic(u2)).avatar_url === P("three"));
+}
+
 // --- 021: every single-column foreign key has an index; filter indexes exist
 {
   const unindexed = (await q(`
@@ -948,6 +977,18 @@ await throws("member can't upload a card", () => as(mk.m1, () => q(`insert into 
     ["committee_terms_label_idx", "audit_log_action_created_idx", "announcements_public_feed_idx"].every((n) => names.includes(n)));
   const plan = (await q(`explain select * from committee_terms where term_label = '2026-27'`)).map((r) => r["QUERY PLAN"]).join(" ");
   ok(`021: term label lookup can use its index (${plan.slice(0, 60)})`, /committee_terms_label_idx/.test(plan));
+}
+
+// --- 025: hot-query indexes exist and are usable
+{
+  const names = (await q(`select indexname from pg_indexes where schemaname = 'public'`)).map((r) => r.indexname);
+  ok("025: indexes created", ["committee_terms_member_dates_idx", "email_queue_pending_idx", "email_queue_sending_idx", "profiles_super_admin_idx"].every((n) => names.includes(n)));
+  await q(`set enable_seqscan = off`);
+  const plan = (await q(`explain select 1 from email_queue where status = 'pending' and send_after <= now() order by priority desc, send_after, id limit 20`)).map((r) => r["QUERY PLAN"]).join(" ");
+  ok(`025: mail claim can use the pending index (${plan.slice(0, 70)})`, /email_queue_pending_idx/.test(plan));
+  const plan2 = (await q(`explain select 1 from committee_terms where member_id = $1 and start_date <= current_date and (end_date is null or end_date >= current_date)`, [a])).map((r) => r["QUERY PLAN"]).join(" ");
+  ok(`025: term lookup by member uses an index (${plan2.slice(0, 70)})`, /Index|Bitmap/.test(plan2));
+  await q(`reset enable_seqscan`);
 }
 
 // --- Inactive position grants nothing

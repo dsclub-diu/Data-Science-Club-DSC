@@ -6,6 +6,9 @@ export const metadata = {
   description: "Photos from Data Science Club, DIU workshops, hackathons and meetups.",
 };
 
+// Static, refreshed at most every 60 s; edits call revalidatePublic() (src/lib/public-cache.ts).
+export const revalidate = 60;
+
 export default async function GalleryPage() {
   const res = await getAlbums();
 

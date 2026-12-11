@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { LayoutDashboard, LogOut, ShieldCheck, UserPlus } from "lucide-react";
 import { signOut } from "@/app/auth/actions";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { PersonAvatar } from "@/components/person-avatar";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -29,21 +29,11 @@ export function UserMenu({
   /** First admin page the user can open, or null to hide the link. */
   adminHref: string | null;
 }) {
-  const initials = name
-    .split(/\s+/)
-    .map((p) => p[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="rounded-full" aria-label="Account menu">
-          <Avatar className="size-8">
-            {avatarUrl && <AvatarImage src={avatarUrl} alt="" referrerPolicy="no-referrer" />}
-            <AvatarFallback>{initials || "?"}</AvatarFallback>
-          </Avatar>
+        <Button variant="ghost" size="icon" className="size-10 rounded-full p-0" aria-label="Account menu">
+          <PersonAvatar name={name} src={avatarUrl} className="size-10" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="glass w-56">

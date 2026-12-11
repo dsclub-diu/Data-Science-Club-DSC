@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { IDLE_SETTING_COOKIE } from "@/lib/idle-cookie";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { safeNextPath } from "@/lib/permissions";
@@ -32,7 +32,8 @@ async function endSession() {
   const supabase = await createClient();
   await supabase.auth.signOut();
   (await cookies()).delete(LAST_ACTIVE_COOKIE);
-  revalidatePath("/", "layout");
+  (await cookies()).delete(IDLE_SETTING_COOKIE);
+  // No revalidatePath: public pages are static and session-free; callers do a full page load.
 }
 
 // These end the session but don't redirect: a redirect from the action is rendered

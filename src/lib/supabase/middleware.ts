@@ -1,20 +1,32 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { deniedRedirect, parseAccess, requirementFor, satisfies } from "@/lib/permissions";
+import { readIdleSetting, IDLE_SETTING_COOKIE } from "@/lib/idle-cookie";
+import { requirementFor } from "@/lib/permissions";
 import {
   ABSOLUTE_DAYS, LAST_ACTIVE_COOKIE, SERVER_GRACE_SECONDS, authTimeFromJwt, idleMinutesFor, type SignedOutReason,
 } from "@/lib/session-policy";
 
-/** site_settings.idle_timeout_minutes, cached per server instance for a minute. */
-let idleSetting: { value: number | null; at: number } | null = null;
+const hasAuthCookie = (request: NextRequest) => request.cookies.getAll().some((c) => /^sb-.+-auth-token/.test(c.name));
 
 /**
- * Refreshes the Supabase session cookie on every request, enforces the idle
- * and 7-day session limits, and gates /dashboard and /admin by permissions.
+ * Cheap checks only, no database calls:
+ * - no Supabase auth cookie → nothing to refresh; protected pages redirect to sign-in;
+ * - otherwise refresh the session cookie if the access token expired
+ *   (auth.getSession(): reads the cookie, only calls Supabase Auth to refresh),
+ *   enforce the 7-day absolute and idle limits, and send signed-out visitors of
+ *   /dashboard and /admin to sign in.
+ * Permissions are checked by the section layouts and every page (requireRoute),
+ * which verify the user with Supabase; RLS enforces them in the database.
  */
 export async function updateSession(request: NextRequest) {
-  let response = NextResponse.next({ request });
+  const { pathname, search } = request.nextUrl;
+  const required = requirementFor(pathname);
 
+  if (!hasAuthCookie(request)) {
+    return required ? signInRedirect(request, NextResponse.next({ request })) : NextResponse.next({ request });
+  }
+
+  let response = NextResponse.next({ request });
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
@@ -26,25 +38,18 @@ export async function updateSession(request: NextRequest) {
         setAll(cookiesToSet) {
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
           response = NextResponse.next({ request });
-          cookiesToSet.forEach(({ name, value, options }) =>
-            response.cookies.set(name, value, options),
-          );
+          cookiesToSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
         },
       },
     },
   );
 
-  // Do not put code between createServerClient and getUser():
-  // getUser() revalidates the token with Supabase Auth and refreshes it.
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Reads the cookie; only talks to Supabase Auth when the access token needs a refresh.
+  // Not a verification: the layouts/pages call getUser() and RLS checks the JWT.
+  const { data: { session } } = await supabase.auth.getSession();
 
-  const { pathname, search } = request.nextUrl;
-
-  // Session limits. Skipped on /auth/* so a fresh sign-in is never cut off.
-  if (user && !pathname.startsWith("/auth/")) {
-    const reason = await expiredReason();
+  if (session && !pathname.startsWith("/auth/")) {
+    const reason = await expiredReason(session.access_token);
     if (reason) {
       await supabase.auth.signOut({ scope: "local" });
       const url = request.nextUrl.clone();
@@ -56,50 +61,31 @@ export async function updateSession(request: NextRequest) {
     }
   }
 
-  const required = requirementFor(pathname);
-  if (!required) return response;
-
-  if (!user) {
-    const url = request.nextUrl.clone();
-    // Home with a "sign in to continue" notice; signing in returns to the page they wanted.
-    url.pathname = "/";
-    url.search = `?signin=1&next=${encodeURIComponent(pathname + search)}`;
-    return redirectWithCookies(url, response);
-  }
-
-  if (Object.keys(required).length > 0) {
-    const { data } = await supabase.rpc("my_access");
-    const access = parseAccess(data);
-    if (!satisfies(access, required)) {
-      return redirectWithCookies(new URL(deniedRedirect(access), request.url), response);
-    }
-  }
-
+  if (required && !session) return signInRedirect(request, response);
   return response;
 
-  async function expiredReason(): Promise<SignedOutReason | null> {
+  async function expiredReason(accessToken: string): Promise<SignedOutReason | null> {
     const now = Date.now();
-    // Absolute: 7 days since the user last authenticated (amr in the access
-    // token; falls back to last_sign_in_at). Token refreshes don't reset it.
-    const { data: { session } } = await supabase.auth.getSession();
-    const authAt = authTimeFromJwt(session?.access_token) ?? (user?.last_sign_in_at ? Date.parse(user.last_sign_in_at) / 1000 : null);
+    // Absolute: 7 days since the user last authenticated (amr in the access token). Refreshes don't reset it.
+    const authAt = authTimeFromJwt(accessToken);
     if (authAt && now - authAt * 1000 > ABSOLUTE_DAYS * 86_400_000) return "expired";
 
     // Idle: last activity recorded by the client (IdleGuard) in any tab.
     const last = Number(request.cookies.get(LAST_ACTIVE_COOKIE)?.value);
     if (!Number.isFinite(last) || last <= 0) return null; // not tracked yet; the client starts it
     const idleMs = now - last;
-    if (idleMs < 5 * 60_000) return null; // below any possible limit: skip the settings lookup
-    const minutes = idleMinutesFor(pathname, await idleTimeoutSetting());
+    if (idleMs < 60_000) return null;
+    const setting = await readIdleSetting(request.cookies.get(IDLE_SETTING_COOKIE)?.value);
+    const minutes = idleMinutesFor(pathname, setting);
     return idleMs > (minutes * 60 + SERVER_GRACE_SECONDS) * 1000 ? "idle" : null;
   }
 
-  async function idleTimeoutSetting(): Promise<number | null> {
-    if (idleSetting && Date.now() - idleSetting.at < 60_000) return idleSetting.value;
-    const { data } = await supabase.from("site_settings").select("idle_timeout_minutes").maybeSingle();
-    const value = (data as { idle_timeout_minutes?: number } | null)?.idle_timeout_minutes ?? null;
-    idleSetting = { value, at: Date.now() };
-    return value;
+  function signInRedirect(req: NextRequest, from: NextResponse) {
+    const url = req.nextUrl.clone();
+    // Home with a "sign in to continue" notice; signing in returns to the page they wanted.
+    url.pathname = "/";
+    url.search = `?signin=1&next=${encodeURIComponent(pathname + search)}`;
+    return redirectWithCookies(url, from);
   }
 }
 

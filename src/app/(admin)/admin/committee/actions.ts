@@ -171,6 +171,8 @@ export async function setCommitteeMemberPhoto(profileId: string, url: string | n
   if (error) return { ok: false, message: friendlyDbError(error) };
   await deleteUnusedAvatar(replaced as string | null);
   await ensureCard(profileId).catch(() => false); // ID card shows the new photo
-  revalidatePath("/", "layout");
+  revalidatePath("/dashboard", "layout");
+  revalidatePath("/admin", "layout");
+  revalidatePublic("committee", "home");
   return ok(url ? "Photo updated." : "Photo reset to their Google photo.");
 }

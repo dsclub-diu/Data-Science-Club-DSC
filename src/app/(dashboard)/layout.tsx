@@ -1,4 +1,6 @@
 import { DashboardShell } from "@/components/dashboard-shell";
+import { SessionHydrator } from "@/components/session-provider";
+import { getSessionView } from "@/lib/session-view-server";
 import { requireDashboard } from "@/lib/auth";
 
 /**
@@ -7,5 +9,11 @@ import { requireDashboard } from "@/lib/auth";
  */
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { access } = await requireDashboard();
-  return <DashboardShell access={access}>{children}</DashboardShell>;
+  const view = await getSessionView(); // same per-request lookup; hands the session to the client navbar
+  return (
+    <>
+      <SessionHydrator value={view} />
+      <DashboardShell access={access}>{children}</DashboardShell>
+    </>
+  );
 }

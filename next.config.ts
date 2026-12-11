@@ -1,8 +1,12 @@
 import type { NextConfig } from "next";
 import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
+import bundleAnalyzer from "@next/bundle-analyzer";
+
+// ANALYZE=true next build (webpack, without --turbopack) writes .next/analyze/*.html.
+const withBundleAnalyzer = bundleAnalyzer({ enabled: process.env.ANALYZE === "true", openAnalyzer: false });
 
 // Let next/image optimise (resize, WebP/AVIF) photos served from our own
-// Supabase Storage. Images at any other URL are rendered unoptimised.
+// Supabase Storage and Google account photos. Other URLs render unoptimised.
 const supabase = process.env.NEXT_PUBLIC_SUPABASE_URL ? new URL(process.env.NEXT_PUBLIC_SUPABASE_URL) : null;
 
 const nextConfig: NextConfig = {
@@ -19,17 +23,29 @@ const nextConfig: NextConfig = {
       { source: "/ec/:page(approvals|announce|email|verify)/:path*", destination: "/dashboard/:page/:path*", permanent: true },
     ];
   },
+  experimental: {
+    // The shadcn components import from the "radix-ui" umbrella package; without this every page bundled
+    // all of Radix (select, navigation-menu, slider, toast…). Import only what's used.
+    optimizePackageImports: ["radix-ui"],
+    // Hover/touch prefetches (PrefetchLink) load the full page; keep them at most 30 s before refetching.
+    staleTimes: { static: 30 },
+  },
   images: {
-    remotePatterns: supabase
-      ? [
-          {
-            protocol: supabase.protocol.replace(":", "") as "http" | "https",
-            hostname: supabase.hostname,
-            port: supabase.port,
-            pathname: "/storage/v1/object/public/**",
-          },
-        ]
-      : [],
+    formats: ["image/avif", "image/webp"],
+    remotePatterns: [
+      ...(supabase
+        ? [
+            {
+              protocol: supabase.protocol.replace(":", "") as "http" | "https",
+              hostname: supabase.hostname,
+              port: supabase.port,
+              pathname: "/storage/v1/object/public/**",
+            },
+          ]
+        : []),
+      // Google account photos (profiles.google_avatar_url).
+      { protocol: "https", hostname: "lh3.googleusercontent.com", pathname: "/**" },
+    ],
   },
 };
 
@@ -46,5 +62,5 @@ if (E2E_DIST_DIR !== undefined && !/^\.next-e2e(-[\w-]+)?$/.test(E2E_DIST_DIR)) 
 export default function config(phase: string): NextConfig {
   const dev = phase === PHASE_DEVELOPMENT_SERVER;
   const distDir = E2E_DIST_DIR ?? (dev ? (process.env.TURBOPACK ? ".next-dev" : ".next-dev-webpack") : ".next");
-  return { ...nextConfig, distDir };
+  return withBundleAnalyzer({ ...nextConfig, distDir });
 }
