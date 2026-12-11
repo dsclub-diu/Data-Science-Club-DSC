@@ -20,6 +20,21 @@ const button = (href: string, label: string) =>
     <a href="${esc(href)}" style="display:inline-block;padding:12px 22px;font-weight:600;color:#07080C;text-decoration:none;border-radius:10px">${esc(label)}</a>
   </td></tr></table>`;
 
+/**
+ * The one header every email uses (layout() below): the club logo as a plain
+ * <img> with an absolute URL (SITE_URL + "/DSC.png"), so Gmail and Outlook show
+ * it (no SVG, relative paths or CSS backgrounds). White band, because the logo's
+ * lettering is dark blue.
+ */
+export function emailHeader(site = siteUrl()): string {
+  return `<tr><td style="background:#ffffff;padding:20px 28px 16px;border-bottom:1px solid #E5E7EB">
+    <a href="${esc(site)}" style="text-decoration:none;display:inline-block">
+      <img src="${esc(`${site}/DSC.png`)}" width="160" alt="Data Science Club DIU" style="display:block;width:160px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none">
+    </a>
+    <div style="color:#6B7280;font-size:12px;margin-top:6px">Data Science Club · Daffodil International University</div>
+  </td></tr>`;
+}
+
 function layout({ preheader, body, footerNote }: { preheader: string; body: string; footerNote?: string }) {
   const site = siteUrl();
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DSC DIU</title></head>
@@ -27,10 +42,7 @@ function layout({ preheader, body, footerNote }: { preheader: string; body: stri
 <span style="display:none!important;opacity:0;color:transparent;height:0;width:0;overflow:hidden">${esc(preheader)}</span>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F5F6F8;padding:24px 12px"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #E5E7EB">
-  <tr><td style="background:#07080C;padding:20px 28px">
-    <a href="${esc(site)}" style="text-decoration:none;font-size:20px;font-weight:800;letter-spacing:-0.3px"><span style="color:${GREEN}">DSC</span><span style="color:#5B9BFF">·DIU</span></a>
-    <div style="color:#9CA3AF;font-size:12px;margin-top:2px">Data Science Club · Daffodil International University</div>
-  </td></tr>
+  ${emailHeader(site)}
   <tr><td style="padding:28px;font-size:15px;line-height:1.6">${body}</td></tr>
   <tr><td style="padding:18px 28px;border-top:1px solid #E5E7EB;color:#6B7280;font-size:12px;line-height:1.5">
     ${footerNote ? `${footerNote}<br>` : ""}In data we trust · <a href="${esc(site)}" style="color:${BLUE}">${esc(site.replace(/^https?:\/\//, ""))}</a>
