@@ -68,11 +68,13 @@ export type HeroEngine = {
 };
 
 /** Scroll distance (in viewport heights) over which the story plays. */
-export const SCROLL_SPAN_VH = 1.0;
+export const SCROLL_SPAN_VH = 0.42;
 /** Further scroll (in viewport heights) over which the artwork settles into the watermark. */
-export const FADE_SPAN_VH = 0.4;
-/** Story progress at which the crisp end artwork is fully shown (ef = 1). */
-const HANDOFF_AT = 0.99;
+export const FADE_SPAN_VH = 0.336;
+/** Intro (loader -> logo -> brain) length in seconds; the scroll story starts after it. */
+const INTRO_END = 6.5;
+/** Fraction of the remaining distance the smoothed scroll covers per 60 fps frame. */
+const SCROLL_FOLLOW = 0.12;
 
 type Sampled = { w: number; h: number; n: number; px: Float32Array; order: Uint32Array };
 type BrainPoint = { p: number[]; c: number[]; h: number; side: number };
@@ -530,6 +532,10 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
     my = 0,
     smx = 0,
     smy = 0,
+    // Smoothed scroll position (viewports past the hero top). It is the ONLY eased
+    // value; everything else is derived from it with the same functions in both
+    // directions, so scrolling up replays the same frames backwards.
+    ps = 0,
     split = 0,
     wmT = 0, // watermark settle progress (0 = hero artwork, 1 = resting watermark)
     handedOff = false;
@@ -543,10 +549,6 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
   /** Scroll past the hero's top, in viewport heights. */
   const scrolledVh = () => -o.scrollRoot.getBoundingClientRect().top / innerHeight;
 
-  // First scroll-driven frame: if the page was loaded already past the story
-  // (reload / back navigation mid-page), start in the settled state instead of
-  // replaying the dissolve over the content.
-  let firstFrame = true;
 
   const sm = (a: number, b: number, x: number) => {
     x = clamp01((x - a) / (b - a));
@@ -570,34 +572,28 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.25, (now - lastNow) / 1000);
     lastNow = now;
-    const k1 = 1 - Math.exp(-dt * 4.5),
-      k2 = 1 - Math.exp(-dt * 2.5);
+    const k2 = 1 - Math.exp(-dt * 2.5); // pointer parallax smoothing only
     const T = now / 1000,
       t = reduce ? 99 : (now - t0) / 1000;
     U.uTime.value = T;
     U.uAssemble.value = clamp01((t - 0.2) / 2.6);
     U.uShatter.value = clamp01((t - 4.4) / 2.8);
     U.uSweep.value = t > 2.6 && t < 4.6 ? THREE.MathUtils.lerp(-visW() / 2, visW() / 2, (t - 2.6) / 2) : -99;
-    // the scroll story only starts once the brain has formed, so the logo and the end art never overlap
-    const sv = t < 6.5 && !handedOff ? 0 : scrolledVh();
-    let storyTarget = clamp01(sv / SCROLL_SPAN_VH);
-    // The watermark only settles after the handoff, and the story holds its end state
-    // until the watermark is back at full hero size: so the two never disagree.
-    const wmTarget = handedOff ? clamp01((sv - SCROLL_SPAN_VH) / FADE_SPAN_VH) : 0;
-    if (wmT > 0.001) storyTarget = 1;
-    if (firstFrame && scrolledVh() >= SCROLL_SPAN_VH) {
-      split = 1;
-      wmT = clamp01((scrolledVh() - SCROLL_SPAN_VH) / FADE_SPAN_VH);
-    } else {
-      // Always eased (same exponential follow as before), even after a fast fling,
-      // so nothing ever snaps: the stage is fixed and visible until the handoff.
-      split += (storyTarget - split) * k1;
-      wmT += (wmTarget - wmT) * k1;
-      if (Math.abs(wmTarget - wmT) < 1e-4) wmT = wmTarget;
-    }
-    firstFrame = false;
-    handedOff = split >= HANDOFF_AT;
-    if (!handedOff) wmT = 0;
+    // One scalar eases toward the scroll target (frame-rate independent, same
+    // rule up and down); every stage below is a pure function of it, with no
+    // latches. Only the intro runs on time; until it ends the target is 0.
+    const sv = t < INTRO_END ? 0 : scrolledVh();
+    ps += (sv - ps) * (1 - Math.pow(1 - SCROLL_FOLLOW, dt * 60));
+    if (Math.abs(sv - ps) < 1e-4) ps = sv;
+    // Stage 1 (brain -> "IN DATA we trust"): linear here; its sub-stages are
+    // smoothstepped below (uSplit, uEnd, end-art fade). Stage 2 (artwork ->
+    // watermark): smoothstep.
+    split = clamp01(ps / SCROLL_SPAN_VH);
+    wmT = sm(0, 1, (ps - SCROLL_SPAN_VH) / FADE_SPAN_VH);
+    // At split = 1 the crisp end artwork is fully shown (ef = 1), identical to the
+    // watermark at wmT = 0, so the swap is invisible in both directions.
+    handedOff = split >= 1;
+    o.scrollRoot.style.setProperty("--hero-hint", String(1 - sm(0, 0.05, split)));
     emitHandoff();
     smx += (mx - smx) * k2;
     smy += (my - smy) * k2;
@@ -615,7 +611,9 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
     eu.set((0.04 + smy * 0.12) * mo, (Math.sin(T * 0.22) * 0.22 + smx * 0.3) * mo, 0);
     rot.makeRotationFromEuler(eu);
     U.uRot.value.setFromMatrix4(rot);
-    const ready = t > 6.8 && !handedOff,
+    // Intro-only (time): the controls appear once. Past the handoff the whole
+    // stage is hidden, so no scroll-dependent fade is needed here.
+    const ready = t > INTRO_END + 0.3,
       hint = ready && split < 0.05;
     if (ready !== ui.ready || hint !== ui.hint) {
       ui = { ready, hint };
@@ -651,7 +649,11 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
         built = true;
         applyTheme();
         o.onProgress(1);
-        t0 = performance.now() - (reduce ? 0 : 3300);
+        // Loaded already scrolled into the page (reload / back navigation): skip the
+        // intro so the frame matches the scroll position straight away.
+        const skipIntro = scrolledVh() > 0.01;
+        ps = skipIntro ? scrolledVh() : 0; // start at the scroll position, don't ease in over content
+        t0 = performance.now() - (reduce ? 0 : skipIntro ? INTRO_END * 1000 + 500 : 3300);
         lastNow = performance.now();
         raf = requestAnimationFrame(frame);
         requestAnimationFrame(() => requestAnimationFrame(() => !disposed && o.onStart()));
@@ -665,9 +667,6 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
       applyTheme();
     },
     replay() {
-      split = 0;
-      wmT = 0;
-      handedOff = false;
       t0 = performance.now();
     },
     endScrollOffset: () => innerHeight * SCROLL_SPAN_VH,

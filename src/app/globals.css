@@ -94,7 +94,7 @@
   /* frosted glass */
   --glass-bg: rgb(255 255 255 / 0.55);
   --glass-border: rgb(11 13 18 / 0.08);
-  --watermark-opacity: 0.08;
+  --watermark-opacity: 0.18;
 }
 
 .dark {
@@ -130,7 +130,7 @@
 
   --glass-bg: rgb(16 18 25 / 0.5);
   --glass-border: rgb(255 255 255 / 0.08);
-  --watermark-opacity: 0.1;
+  --watermark-opacity: 0.22;
 }
 
 /* Frosted-glass surface for navbar, panels, cards */
@@ -159,16 +159,9 @@
 @keyframes hero-breathe {
   50% { opacity: 0.82; }
 }
-@keyframes hero-drop {
-  0% { transform: scaleY(0); transform-origin: top; }
-  50% { transform: scaleY(1); transform-origin: top; }
-  51% { transform-origin: bottom; }
-  100% { transform: scaleY(0); transform-origin: bottom; }
-}
 .hero-breathe { animation: hero-breathe 1.6s ease-in-out infinite; }
-.hero-drop { animation: hero-drop 1.8s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .hero-breathe, .hero-drop { animation: none; }
+  .hero-breathe { animation: none; }
 }
 
 /* Site watermark (src/components/watermark.tsx). Its container is the viewport
@@ -180,4 +173,13 @@
   --wm-rest-w: min(70cqw, 720px);
   width: calc(var(--wm-hero-w) * (1 - var(--wm-size-t, var(--wm-t, 1))) + var(--wm-rest-w) * var(--wm-size-t, var(--wm-t, 1)));
   opacity: calc(var(--wm-on, 1) * (1 - (1 - var(--watermark-opacity)) * var(--wm-t, 1)));
+}
+
+/* Navbar stays hidden while the home hero's logo loader is showing (server-
+   rendered, so no flash) and fades in once the loader is removed, i.e. when the
+   3D scene has started. Pages without the hero have no loader. */
+html:has([data-hero-loader]) [data-navbar] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }

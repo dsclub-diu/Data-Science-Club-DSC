@@ -168,10 +168,14 @@ export default function HeroStage({
         onClick={scrollToEnd}
         tabIndex={ui.hint ? 0 : -1}
         aria-hidden={!ui.hint}
-        className={`${control} absolute bottom-[26px] left-1/2 z-[3] flex -translate-x-1/2 flex-col items-center gap-2 border-0 bg-transparent transition-opacity duration-800 max-[600px]:hidden ${ui.hint ? "opacity-100" : "pointer-events-none opacity-0"}`}
+        aria-label="Welcome to Data Science Club"
+        // Fades in once with the intro (time); after that its opacity is the
+        // scroll-driven --hero-hint set by the engine, so it reverses exactly.
+        className={`${control} absolute bottom-[26px] left-1/2 z-[3] -translate-x-1/2 border-0 bg-transparent transition-opacity duration-800 max-[600px]:hidden ${ui.ready ? "opacity-100" : "opacity-0"} ${ui.hint ? "" : "pointer-events-none"}`}
       >
-        Scroll to open the mind
-        <i className="hero-drop block h-[34px] w-px bg-gradient-to-b from-[var(--ink)] to-transparent" />
+        <span className="font-heading block text-lg font-bold tracking-tight opacity-[var(--hero-hint,1)] md:text-xl">
+          Welcome to Data Science Club
+        </span>
       </button>
       <div
         className={`absolute bottom-[22px] left-[max(4vw,16px)] z-[3] flex flex-wrap gap-2.5 transition-opacity duration-800 ${ui.ready ? "opacity-100" : "pointer-events-none opacity-0"}`}

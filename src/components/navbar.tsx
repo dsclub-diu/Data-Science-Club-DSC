@@ -16,13 +16,15 @@ export async function Navbar() {
   const { user, profile, access } = await getSession();
 
   return (
-    <header className="sticky top-0 z-50 px-3 pt-3">
-      <nav className="glass mx-auto flex h-14 max-w-6xl items-center gap-4 rounded-2xl px-4 shadow-sm">
-        <Link href="/" className="font-heading text-lg font-bold tracking-tight">
+    // data-navbar: hidden (CSS in globals.css) while the home hero's loader is up.
+    <header data-navbar className="sticky top-0 z-50 px-3 pt-3 transition-[opacity,visibility] duration-500 motion-reduce:transition-none">
+      {/* md+: three columns so the links sit in the exact centre of the bar. */}
+      <nav className="glass mx-auto flex h-14 max-w-6xl items-center gap-4 rounded-2xl px-4 shadow-sm md:grid md:grid-cols-[1fr_auto_1fr]">
+        <Link href="/" className="font-heading justify-self-start text-lg font-bold tracking-tight">
           <span className="text-brand-green">DSC</span>
           <span className="text-brand-blue">·DIU</span>
         </Link>
-        <ul className="ml-4 hidden items-center gap-1 text-sm md:flex">
+        <ul className="hidden items-center gap-1 text-sm md:flex">
           {LINKS.map((l) => (
             <li key={l.href}>
               <Link
@@ -34,7 +36,7 @@ export async function Navbar() {
             </li>
           ))}
         </ul>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2 md:justify-self-end">
           <ThemeToggle />
           {user ? (
             <UserMenu

@@ -22,9 +22,12 @@ type LoaderPhase = "loading" | "fading" | "gone";
 
 /**
  * Cinematic 3D hero (ported from reference/hero.html).
- * The section is 160vh tall; the stage is fixed to the viewport, so the real
- * page scroll drives the brain -> "IN DATA we trust" transition (1 viewport)
- * while the content below starts scrolling up over it. Once formed, the fixed
+ * The stage is fixed to the viewport and the real page scroll drives the
+ * brain -> "IN DATA we trust" transition (0.42 viewport). The section is sized
+ * so the first content panel's top edge sits exactly at the bottom of the
+ * screen at scroll 0: it starts sliding up over the hero the moment the brain
+ * starts breaking apart. (Height = 100dvh + 4.25rem pull-up - the panel's top
+ * margin: my-16 = 4rem, md:my-24 = 6rem, in app/(public)/page.tsx.) Once formed, the fixed
  * site watermark takes over the artwork in place (the stage hides) and settles
  * into the faint watermark over the next 0.4 viewport.
  */
@@ -51,7 +54,7 @@ export function Hero() {
       ref={sectionRef}
       aria-label="Data Science Club"
       // Pull up under the sticky navbar (pt-3 + h-14) so the stage is full-bleed.
-      className="group/hero relative -mt-[4.25rem] h-[160vh] [--ink:#0B0D12] [--void:#F5F6F8] dark:[--ink:#FFFFFF] dark:[--void:#07080C]"
+      className="group/hero relative -mt-[4.25rem] h-[calc(100dvh+0.25rem)] md:h-[calc(100dvh-1.75rem)] [--ink:#0B0D12] [--void:#F5F6F8] dark:[--ink:#FFFFFF] dark:[--void:#07080C]"
     >
       <div
         className={
@@ -82,6 +85,7 @@ export function Hero() {
         <div
           role="status"
           aria-label="Loading Data Science Club"
+          data-hero-loader
           className="fixed inset-0 z-40 grid place-items-center bg-[var(--void)] transition-opacity duration-[450ms] ease-in-out"
           style={{ opacity: phase === "fading" ? 0 : 1 }}
         >
