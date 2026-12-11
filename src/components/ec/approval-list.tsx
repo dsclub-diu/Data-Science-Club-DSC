@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { AlertTriangle, BadgeCheck, Check, ExternalLink, X } from "lucide-react";
 import { toast } from "sonner";
-import { approveAction, rejectAction, verifyPaymentAction } from "@/app/(ec)/ec/approvals/actions";
+import { approveAction, rejectAction, verifyPaymentAction } from "@/app/(dashboard)/dashboard/approvals/actions";
 import { PersonAvatar } from "@/components/person-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

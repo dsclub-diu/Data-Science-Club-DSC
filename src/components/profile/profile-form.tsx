@@ -6,7 +6,7 @@ import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Eye, Save } from "lucide-react";
 import { toast } from "sonner";
-import { updateProfile } from "@/app/(member)/profile/actions";
+import { updateProfile } from "@/app/(dashboard)/dashboard/profile/actions";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { INTERESTS } from "@/lib/membership";

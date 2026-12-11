@@ -7,6 +7,8 @@ export type SiteSettings = {
   membership_fee: number;
   bkash_number: string;
   bkash_account_name: string;
+  /** Idle sign-out after this many minutes (migration 018). */
+  idle_timeout_minutes: number;
 };
 
 export type Member = {
@@ -37,14 +39,14 @@ export type Member = {
 export const MEMBER_COLUMNS =
   "id, member_code, student_id, department, batch, expected_graduation, phone, university_email, github_linkedin, interests, photo_url, status, rejection_reason, suspension_reason, bkash_number, bkash_trxid, fee_amount, payment_verified_at, verify_code, approved_at, created_at, updated_at";
 
-const FALLBACK_SETTINGS: SiteSettings = { membership_fee: 205, bkash_number: "01700000000", bkash_account_name: "Data Science Club, DIU" };
+const FALLBACK_SETTINGS: SiteSettings = { membership_fee: 205, bkash_number: "01700000000", bkash_account_name: "Data Science Club, DIU", idle_timeout_minutes: 30 };
 
 /** Public club settings (fee, bKash). Cached per request. */
 export const getSiteSettings = cache(async (): Promise<SiteSettings> => {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("site_settings")
-    .select("membership_fee, bkash_number, bkash_account_name")
+    .select("membership_fee, bkash_number, bkash_account_name, idle_timeout_minutes")
     .maybeSingle();
   if (error) console.error("[settings] load failed:", error.message);
   return (data as SiteSettings | null) ?? FALLBACK_SETTINGS;

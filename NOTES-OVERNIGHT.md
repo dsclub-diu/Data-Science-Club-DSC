@@ -18,6 +18,10 @@ the sequence:
 | Step 7 admin read models (not in brief) | `20261211000011_admin.sql` |
 | Step 8 "008" announcements, resources | `20261211000012_announcements_resources.sql` |
 | Step 9 "009" home content | `20261211000013_home_content.sql` |
+| Leftovers 1: admin edits member details | `20261211000014_admin_update_member.sql` |
+| Leftovers 2: study groups | `20261211000015_study_groups.sql` |
+| Leftovers 3: mail cron via pg_cron + pg_net + Vault | `20261211000016_mail_cron_pg_net.sql` |
+| Leftovers 4: drop membership_applications | `20261211000017_drop_membership_applications.sql` |
 
 ---
 
@@ -231,7 +235,7 @@ Every section hides itself when it has no data. Drafts never appear, even for ma
 
 ## (b) Key decisions (also listed per step)
 - Migrations continue at **007–013** (005/006 existed). Migrations 001–006 are untouched.
-- `membership_applications` (006) is superseded by `members` and left in place.
+- `membership_applications` (006) was superseded by `members`; dropped in 017 (leftovers step 4).
 - **No `gallery_items`**: reused 005's albums/photos and `gallery` bucket.
 - All email goes through the queue; only the cron drain (or the super-admin "Send queued mail now" button) talks to SMTP. Bulk mail spreads over days when it exceeds the daily limit.
 - Avatars and uploads are resized in the browser to JPEG (satori can't decode WebP for the ID card).
@@ -245,7 +249,7 @@ Every section hides itself when it has no data. Drafts never appear, even for ma
 Nothing has been pushed or committed. Review `git status` / `git diff`, then:
 
 1. **Environment** (`.env.local` locally, and Vercel → Settings → Environment Variables). New names (values are yours to choose):
-   - `CRON_SECRET`: long random string (e.g. `openssl rand -hex 32`). Vercel Cron sends it as `Authorization: Bearer …`.
+   - `CRON_SECRET`: long random string (e.g. `openssl rand -hex 32`). Vercel Cron and the Supabase job send it as `Authorization: Bearer …`; put the same value in the `dsc_cron_secret` Vault secret.
    - `DAILY_SEND_LIMIT`: your SMTP provider's daily cap (default 450 if unset).
    - `SITE_URL`: e.g. `https://<your-domain>` (used in emails and QR codes; no trailing slash).
    - optional `DIGEST_HOUR_DHAKA`: 0–23, default 9.
@@ -253,7 +257,7 @@ Nothing has been pushed or committed. Review `git status` / `git diff`, then:
 2. **Database**:
    ```
    npx supabase link --project-ref <ref>      # if this machine isn't linked yet
-   npx supabase db push                       # applies 007 … 013 in order
+   npx supabase db push                       # applies 007 … 017 in order
    ```
    Then in the SQL editor, check:
    ```sql
@@ -263,23 +267,214 @@ Nothing has been pushed or committed. Review `git status` / `git diff`, then:
    select * from public.site_settings; -- set the real fee / bKash number via /admin/settings
    ```
    If pg_cron isn't enabled, enable it (Database → Extensions) and re-run the `cron.schedule(...)` block at the end of migration 007 by hand.
-3. **Mail cron**: `vercel.json` schedules `/api/cron/send-mail` every 10 minutes. **Vercel Hobby only allows once-a-day crons**, so on Hobby either upgrade to Pro, or use Supabase instead (enable `pg_cron` + `pg_net`):
-   ```sql
-   select cron.schedule('send-mail', '*/10 * * * *', $$
-     select net.http_get(
-       url := 'https://<your-domain>/api/cron/send-mail',
-       headers := jsonb_build_object('Authorization', 'Bearer <CRON_SECRET>')
-     );
-   $$);
-   ```
-   (and remove the `crons` entry from `vercel.json` so Hobby deploys don't fail). Super admins can also press **Send queued mail now** in `/admin/settings`.
+3. **Mail cron**: Supabase now calls `/api/cron/send-mail` every 10 minutes (migration 016, job `dsc-send-mail`); `vercel.json` only keeps a **daily** backup run (03:00 UTC), which Hobby allows. See "Mail schedule without Vercel Pro" under the leftovers section for the two Vault secrets you must create. Super admins can also press **Send queued mail now** in `/admin/settings`.
 4. **Smoke test** after deploy: `/admin/settings` → "Send test email to me" → "Send queued mail now"; apply on `/join` with a test account; approve it in `/ec/approvals`; check the ID card email.
 5. Commit when happy (I didn't).
 
 ## (d) Unfinished / follow-ups
-- **Admin editing of fixed member fields** (student ID, department, batch, graduation) for `members.edit` holders is not built. RLS only lets members update their own row, so this needs a new security-definer function (e.g. `admin_update_member(...)` checking `members.edit`, audit-logged) plus a dialog in /admin/members. Today it's SQL only.
-- `/groups` is still the placeholder page (no step covered it).
-- Drop `membership_applications` in a future migration once you're sure nothing needs it.
+- ~~Admin editing of fixed member fields~~, ~~`/groups`~~, ~~drop `membership_applications`~~, ~~mail cron on Hobby~~: done in the leftovers pass below.
 - No rate limiting on bulk email beyond the daily cap and the confirm step. Consider a per-sender daily limit if many people get `messages.*`.
-- The e2e suite and the PGlite/PostgREST stand-in live in my session scratchpad, not the repo. They were verification tools only; say if you want them added under `tests/`.
+- ~~Tests not in the repo~~: now under `tests/` (`npm run test:db`, `npm run test:e2e`; see `tests/README.md`).
 - Not verified against real Supabase/GoTrue/Storage or a real SMTP server: everything ran against the local stand-in and an SMTP sink. The first `db push` and the first real email are the remaining unknowns.
+
+# Leftovers pass (2026-12-11)
+Same rules as the overnight build: nothing committed or pushed, no `db push`/`link`, migrations 001–013 untouched. After each step: tsc ✅, lint ✅, build ✅, PGlite DB suite (final 348/348). E2E (`shot/step11.mjs`, 40/40): edit details, groups as creator/member/alumni/non-member/moderator, 375 px both themes. Step 10's 49-check route sweep re-run after 017: 49/49.
+
+## L1: admins edit fixed member fields ✅
+- `admin_update_member(p_member_id, p_student_id, p_department, p_batch, p_graduation_date)` (014): security definer, needs `members.edit`, refuses your own record, validates like the table, rejects a student ID another member has, snaps the date to the 1st of the month.
+- Writes `audit_log` action `members.edit_details` with a from/to diff of only the changed fields; a no-op save logs nothing. (The row trigger also logs the full `members.update`.)
+- **Decision**: for active/alumni members a new graduation month re-decides active vs alumni (same rule as the nightly job), and the diff records the status change. Pending/rejected/suspended keep their status.
+- UI: "Edit details…" in each row's menu on `/admin/members` (any status) → dialog (student ID, batch, department with suggestions, month picker). `editMemberDetails` in `members/actions.ts` validates with `memberDetailsSchema` (picked from the application schema) and re-renders the ID card when the member has one.
+
+## L2: study groups ✅
+- Tables `study_groups` (course code, title, description, optional Discord invite, status open|hidden, created_by) and `study_group_members` (015). Every policy uses `has_permission()` / `is_active_member()` / `is_member_or_alumni()`; both tables audited (joining/leaving yourself isn't logged, removals by others are).
+- Who can do what:
+  - **Start**: active members, or anyone with `groups.create`. The creator is auto-added as the first member. **Decision**: at most 5 open groups per creator (moderators exempt), to limit spam.
+  - **See**: open groups → active members + alumni; hidden → the creator and moderators.
+  - **Join**: active members, open groups only. **Leave**: yourself, any time.
+  - **Edit/delete**: the creator or `groups.manage`. **Hide/unhide**: `groups.manage` only. **Remove members**: the creator or `groups.manage`.
+- **Decision**: the Discord invite is not column-readable; `study_group_invite(id)` returns it only to the group's members, its creator and moderators. Course codes are upper-cased and space-normalised; invites must be `https://discord.gg/…` or `https://discord.com/invite/…`.
+- `study_group_roster(id)` (definer) returns name and avatar, plus department/batch only where the person's `show_department` / `show_batch` allow. `study_group_cards` view (security invoker) adds member count, "joined" and creator name; `author_name()` now also resolves group creators.
+- Pages: `/groups` (search by code/title, "My groups", start form, join from the card) and `/groups/[id]` (details, Join/Leave/Open Discord, members list with Creator badge and Remove, Edit/Hide/Delete for creator/moderators). Hidden or unknown groups show the not-found page.
+- **Decision**: added "Study groups" and "Resources" to the account (avatar) menu; nothing linked to them before. The top navbar is unchanged.
+- If the creator leaves, they still own the group (can edit/delete) but aren't listed as a member.
+
+## L3: mail schedule without Vercel Pro ✅
+- Migration 016 adds `public.call_send_mail()` (security definer, no client execute). Each run it reads two **Vault** secrets, then POSTs `<site>/api/cron/send-mail` with `Authorization: Bearer <secret>` via `pg_net`. It schedules it with `pg_cron` as job **`dsc-send-mail`**, `*/10 * * * *`. Nothing secret is in the migration or the job text.
+- If either secret is missing, the secret is under 16 characters, or the URL isn't a bare origin, the job does nothing (NOTICE in the cron log).
+- Overlapping runs are safe: `claim_email_batch` uses `for update skip locked`.
+- `vercel.json` cron changed from every 10 minutes to **daily at 03:00 UTC** as a backup. Hobby rejects sub-daily crons, so the old entry would fail deploys.
+
+**Setting it up (once, SQL editor of the Supabase project):**
+1. Database → Extensions: make sure `pg_cron`, `pg_net` and `supabase_vault` are enabled. (016 enables `pg_cron`/`pg_net` itself if they're available; Vault is on by default.) If they weren't available during `db push`, enable them and re-run the `do $do$ … $do$` block at the end of 016.
+2. Store the secrets. Use the same value as `CRON_SECRET` in Vercel, and the deployed origin with no path or trailing slash:
+   ```sql
+   select vault.create_secret('<CRON_SECRET value>', 'dsc_cron_secret', 'Bearer token for /api/cron/send-mail');
+   select vault.create_secret('https://<your-domain>', 'dsc_site_url', 'Site origin for pg_cron mail calls');
+   ```
+   (Or use Project Settings → Vault → Add new secret with those exact names.)
+3. To change one later:
+   ```sql
+   select vault.update_secret((select id from vault.secrets where name = 'dsc_cron_secret'), '<new value>');
+   ```
+   The next run picks it up. Rotate it in Vercel too, at the same time.
+4. Check it:
+   ```sql
+   select jobname, schedule, active from cron.job;                          -- dsc-send-mail, dsc-refresh-alumni
+   select public.call_send_mail();                                          -- returns a request id
+   select status_code, content, created from net._http_response order by created desc limit 5;  -- expect 200 + {"claimed":…}
+   select status, return_message, start_time from cron.job_run_details order by start_time desc limit 5;
+   ```
+   A 401 means the Vault secret doesn't match Vercel's `CRON_SECRET`.
+- Note: `pg_net` keeps request headers (including the bearer token) in its own queue table until the request is sent. That table is only readable by privileged database roles.
+
+## L4: drop membership_applications ✅
+- Before dropping, I searched the repo (code, migrations, seed, scripts): nothing reads the table. Only migration 006 and the docs mention it, and no view or function depends on it.
+- Migration 017 first stores any remaining rows as one `audit_log` entry (`membership_applications.archived`, rows + count). It then drops the table and 006's two trigger functions, **without CASCADE**, so it fails loudly if something unexpected depends on them. Re-running it is a no-op.
+- `profiles.member_since` values set by old approvals are kept.
+
+## Leftovers: files
+- New: `supabase/migrations/20261211000014_admin_update_member.sql`, `…15_study_groups.sql`, `…16_mail_cron_pg_net.sql`, `…17_drop_membership_applications.sql`; `src/lib/groups.ts`; `src/app/(member)/groups/actions.ts`; `src/app/(member)/groups/[id]/page.tsx`; `src/components/member/group-form.tsx`.
+- Changed: `src/app/(member)/groups/page.tsx` (placeholder → list), `src/app/(admin)/admin/members/actions.ts` (`editMemberDetails`), `src/components/admin/member-table.tsx` (dialog), `src/lib/membership.ts` (`memberDetailsSchema`), `src/components/user-menu.tsx` (two links), `src/app/api/cron/send-mail/route.ts` (comment), `vercel.json` (daily), `CLAUDE.md`, this file.
+
+
+# Pass 3: super admins, navigation, session timeouts (2026-12-11)
+Same rules: nothing committed or pushed, no `db push`/`link`, earlier migrations untouched, hero/watermark/navbar styling unchanged (the navbar only gets a different 4th link). New migration: `20261211000018_super_admins_session.sql`. Final checks: tsc ✅, lint ✅, build ✅, PGlite DB suite 375/375, browser e2e `shot/step12.mjs` 146/146 (every role below, guards, old-URL redirects, drawer, settings → join page, super-admin grant/revoke, idle warning across two tabs, admin 15 min, server idle check, 7-day limit, 375 px in both themes). The older e2e scripts (step7–11) still use the old `/ec/*`, `/groups` etc. URLs; those now redirect, but the scripts weren't re-run.
+
+## S1: super admin management ✅
+- `set_super_admin(target_profile_id, value)` (security definer). Rules:
+  - Only `is_super_admin` callers can use it.
+  - Granting needs an **active member**. **Decision**: this matches the page's search; for anyone else, use SQL.
+  - Refuses to remove the last super admin, including revoking yourself when you're the last one. It locks all super-admin rows first, so two concurrent revokes can't both pass.
+  - Refuses no-op grants and revokes.
+  - Writes `audit_log` `super_admin.grant` / `super_admin.revoke` with actor (who), `target_id`, `{target, granted, target_name}`. The 002 profiles trigger also logs the row change.
+- `super_admin_list()` and `super_admin_candidates(q)` (super admins only). Candidates are active members found by name or email: at least 2 characters, LIKE wildcards escaped, committee members first, current super admins excluded, at most 20.
+- `/admin/super-admins` (super admin only; route rule + `requireRoute`):
+  - Lists current super admins with Revoke. Revoke is disabled with an explanation when only one is left.
+  - Search with "Make super admin".
+  - Both grant and revoke open a confirmation dialog that explains what changes.
+- **Confirmed already true**: `has_permission()` returns true for every key when `profiles.is_super_admin` (002) and `my_access()` lists all 17. No fix needed; the DB suite now asserts it for every key. Note: things that depend on membership (not permissions) still need a membership. A super admin who isn't a member has no ID card, can't join study groups, and doesn't see members-only announcements.
+- **Confirmed already true**: `/admin/settings` (super admins) saves fee, bKash number and account name to `site_settings`. `/join` reads them on every request and the save revalidates `/join`. The e2e changes them and checks the join page.
+
+## S2: navigation and layout ✅
+- **Same public site for everyone.** Navbar = Committee · Events · Gallery + one 4th link: **Join** for visitors and people without a Dashboard, **Dashboard** for:
+  - members: pending, active or alumni
+  - anyone holding a role: super admin, an active committee term, or any permission (`hasDashboard()`, from the extended `my_access()`)
+- The avatar menu shows **Dashboard** (or **Join the club**), **Admin** when the person has any admin page, and **Sign out**. The old Profile / EC panel / Groups / Resources items moved into the side nav.
+- **Join buttons** go through `joinCta()`: home hero section button and home join section. **Dashboard** for members and role holders, **View application** for pending applicants. **Decision: there is no site footer**, so there was nothing to change there.
+- **Decision**: rejected and suspended members aren't in the list ("pending, active or alumni"), so they keep seeing **Join**; `/join` shows their status (rejection reason / suspended).
+- **Decision**: the public `/announcements` page and the home section now show **public posts only**, so everyone sees the same public site. Members-only posts are at `/dashboard/announcements`.
+- **Restructure** (the side nav may only appear on `/dashboard/*` and `/admin/*`):
+  - Member pages moved under `/dashboard`: Overview, `/dashboard/id-card`, `/announcements` (new), `/resources`, `/groups`, `/profile`.
+  - EC tools moved under `/dashboard` too: `/dashboard/approvals`, `/announce`, `/email`, `/moderation` (was `/ec/resources`), `/verify`.
+  - Permanent redirects in `next.config.ts` cover the old URLs: `/profile`, `/id-card`, `/resources`, `/groups/*`, `/ec`, `/ec/*`. That keeps **QR codes on printed ID cards** (`/ec/verify/<code>`) and old email links working.
+  - New cards and emails use the new URLs. Cards redraw automatically on next view, because the QR URL is part of the card fingerprint.
+- **Side nav** (`DashboardShell` + `SideNav`): sticky glass panel on md+, a slide-out drawer ("Dashboard menu" button) on phones. Groups and items show only what `sideNavFor(access)` allows:
+  - **Member**:
+    - Overview: everyone with a Dashboard.
+    - ID card: active and alumni members only.
+    - Announcements, Resources, Groups, Profile: members and role holders.
+  - **Committee tools**: one item per permission.
+  - **Admin**: one item per admin permission; Settings and Super admins for super admins only.
+  - Pending applicants see Overview only, which shows their application status.
+- **Server-side guards**: middleware + section layout + each page (`requireRoute`, `requireDashboard`) all read `DASHBOARD_ROUTES` / `ADMIN_ROUTES`. No access → `/dashboard?denied=1` ("You don't have permission" notice). **Decision**: someone without a Dashboard at all goes to `/join` (sending them to `/dashboard` would bounce anyway). Signed out → `/join?next=…` (sign-in) as before.
+
+## S3: session timeouts ✅
+- **Idle**:
+  - Sign-out after `site_settings.idle_timeout_minutes` without mouse, keyboard, scroll, wheel, touch or pointer activity. The default is 30; edit it in `/admin/settings` → Sessions (5–240).
+  - On `/admin` pages the limit is 15 minutes, or the setting if that's lower.
+  - "Still there? You'll be signed out in N seconds" appears 60 seconds before, with **Stay signed in** (and Sign out now). While it shows, only the button (or activity in another tab) keeps the session.
+  - Tabs share one clock: activity writes a `dsc_last_active` cookie (at most every 10 s) and is broadcast on a BroadcastChannel. Staying signed in or using any tab dismisses the warning everywhere, and signing out in one tab sends every tab home.
+  - Middleware also checks the cookie (+30 s grace). A laptop that slept, or a tab reopened hours later, is signed out on the first request, before any page renders.
+  - A fresh sign-in resets the cookie in `/auth/callback`.
+- **Absolute**:
+  - Sign in again after **7 days**, active or not.
+  - Middleware reads the authentication time from the access token's `amr` claim, which token refreshes don't change; it falls back to `user.last_sign_in_at`.
+- After a timeout, the app redirects to `/?signed_out=idle` or `/?signed_out=expired`. A small toast ("Signed out for inactivity." / "Your session expired after 7 days…") shows once and the parameter is removed.
+- The cookie is not httpOnly, because the browser has to write it. Someone could keep their own session alive by editing it, which is fine: the idle timeout protects walk-away sessions, not against the account owner. The 7-day limit comes from the signed token and can't be edited.
+
+**Supabase Auth dashboard settings to match** (Authentication → Sessions, and → JWT/Tokens). Not changed by me:
+1. **Time-box user sessions** = `168` hours (7 days). This makes Supabase itself refuse refresh after 7 days, matching the app.
+2. **Inactivity timeout**: leave **off (0)**, or set it **at least 4 hours** (longer than the largest allowed idle setting, 240 min). Supabase measures inactivity by token refreshes, not mouse activity, so a shorter value would sign people out before the app's warning.
+3. **Single session per user**: leave off (people use phone + laptop).
+4. **Access token (JWT) expiry**: the default `3600` s is fine. Lower values (e.g. 900) make a revoked session stop working sooner, at the cost of more refreshes.
+5. Keep **Detect and revoke potentially compromised refresh tokens** on (the default), reuse interval 10 s.
+- Time-box and inactivity timeout are **Pro-plan** features. On the Free plan these options aren't available, and the app's own checks above are what enforce idle and 7-day limits.
+
+## How to test each role (manually, after `db push` + deploy)
+Use separate browsers or private windows per account. Set up roles in `/admin/committee` (terms) and `/admin/super-admins`.
+- **Visitor (signed out)**:
+  - Navbar: Committee, Events, Gallery, **Join**. Home hero button "Join the club"; join section "Apply for membership".
+  - No side nav anywhere.
+  - `/dashboard` and `/admin` → `/join?next=…`.
+- **Signed in, never applied** (also rejected/suspended):
+  - Same navbar with **Join**; avatar menu "Join the club", no Dashboard.
+  - `/dashboard` → `/join`. `/join` shows the form, the rejection reason, or "suspended".
+- **Pending applicant**:
+  - Navbar **Dashboard**; home buttons say **View application**.
+  - `/dashboard` shows the side nav with only **Overview** and the application timeline.
+  - `/dashboard/resources`, `/dashboard/id-card`, `/admin/members` → `/dashboard?denied=1`.
+- **Active member** (alumni same):
+  - Navbar Dashboard; home buttons say Dashboard.
+  - Side nav = Member group (Overview, ID card, Announcements, Resources, Groups, Profile) only.
+  - `/dashboard/announcements` shows members-only posts; public `/announcements` doesn't.
+  - `/dashboard/approvals` and `/admin` → denied.
+  - Phone: "Dashboard menu" opens the drawer.
+- **EC member** (e.g. Treasurer, PR, General Secretary):
+  - Member group plus **Committee tools** matching their position's permissions. Treasurer: Post announcement, Verify an ID. PR: Post announcement, Bulk email. GS: all five.
+  - **Admin** items for admin permissions they hold. Treasurer: Members. GS: Members, Committee, Content, Audit log.
+  - `/admin/settings` and `/admin/super-admins` → denied.
+  - Scan an old printed QR: `/ec/verify/<code>` lands on `/dashboard/verify/<code>`.
+- **Admin** (positions.manage / committee.manage / audit.view holders): the Admin group shows exactly those pages. Each one opens; any other admin URL → denied.
+- **Super admin**:
+  - All groups, including Admin → Settings and Super admins.
+  - In Settings change fee/bKash and check `/join` (in another browser) shows them. Set "Sign out after" and check it's saved.
+  - In Super admins, search an active member → Make super admin → confirm; the list grows and the audit log has `super_admin.grant`. Revoke → confirm.
+  - With one super admin left, Revoke is disabled and the database refuses anyway.
+- **Timeouts** (any signed-in role):
+  - Set idle to 5 minutes in Settings, leave a page alone: a warning at 4:00, "Stay signed in" keeps you.
+  - Let it run out: you land on the home page with "Signed out for inactivity."
+  - On an `/admin` page the limit is 15 minutes even if the setting is higher.
+  - Open two tabs: activity in one keeps both alive; timing out signs both out.
+  - The 7-day limit needs a 7-day-old sign-in (or Supabase's time-box setting) to observe.
+
+## Pass 3: files
+- New:
+  - `supabase/migrations/20261211000018_super_admins_session.sql`
+  - `src/app/(dashboard)/layout.tsx`
+  - `src/app/(dashboard)/dashboard/announcements/page.tsx`
+  - `src/app/(admin)/admin/super-admins/{page,actions}.ts(x)`
+  - `src/components/{dashboard-shell,side-nav,idle-guard,signed-out-notice}.tsx`
+  - `src/components/admin/super-admin-manager.tsx`
+  - `src/lib/session-policy.ts`
+- Moved (file moves, not git):
+  - `src/app/(member)/*` → `src/app/(dashboard)/dashboard/*`
+  - `src/app/(ec)/ec/{approvals,announce,email,verify}` → `src/app/(dashboard)/dashboard/…`
+  - `src/app/(ec)/ec/resources` → `src/app/(dashboard)/dashboard/moderation`
+  - `(member)/error.tsx` and `(member)/loading.tsx` → `(dashboard)/`
+- Deleted:
+  - `(ec)/layout.tsx`, `(ec)/error.tsx`, `(ec)/loading.tsx`, `(ec)/ec/page.tsx`
+  - `(member)/layout.tsx`
+  - `src/components/section-nav.tsx`
+- Changed:
+  - `src/lib/permissions.ts` (standing, `DASHBOARD_ROUTES`, `SIDE_NAV`, `joinCta`)
+  - `src/lib/auth.ts`, `src/lib/supabase/middleware.ts`
+  - `src/app/layout.tsx`, `src/app/auth/actions.ts`, `src/app/auth/callback/route.ts`
+  - `src/components/navbar.tsx`, `src/components/user-menu.tsx`
+  - `src/app/(public)/page.tsx`, `src/components/home/sections.tsx`
+  - `src/app/(public)/announcements/page.tsx`, `src/lib/announcements.ts`, `src/lib/home.ts`
+  - `src/app/(admin)/layout.tsx`, `src/app/(admin)/admin/settings/{actions,page}.ts(x)`, `src/components/admin/settings-form.tsx`
+  - `src/lib/membership-server.ts`
+  - moved pages (guards, links, imports)
+  - path updates in `src/lib/{email-templates,id-card-server,profile}.ts`, `src/components/ec/*`, `src/components/member/*`, `src/components/profile/*`, `src/app/(public)/join/page.tsx`, `src/app/(admin)/admin/content/page.tsx`
+  - `next.config.ts` (redirects), `CLAUDE.md`, this file
+
+## Tests moved into the repo (`tests/`)
+- `npm run test:db`: PGlite migration/RLS suite (375 checks).
+- `npm run test:e2e`: 12 browser specs (447 checks) against a production build with fake env in `.next-e2e/`, a PGlite Supabase stand-in and an SMTP sink. See `tests/README.md`.
+- The old step7–11 scripts were updated to the `/dashboard/*` URLs and the new rules: no Dashboard for non-members, public announcements only on public pages.
+- Running against a production build instead of `next dev` removed flaky clicks.
+- **Real bugs found and fixed:**
+  - After the idle sign-out and the avatar-menu "Sign out", production builds still showed the signed-in navbar. The redirect from the server action rendered with the old cookie. Now the actions only end the session and the browser does a full page load.
+  - Another tab was told "signed out" before the sign-out had finished. The broadcast is now sent afterwards.
+  - `/admin/members` scrolled sideways on phones: an `sr-only` table header label escaped its scroll box. The scroll wrappers are now `relative` (members table, status tabs, positions table).

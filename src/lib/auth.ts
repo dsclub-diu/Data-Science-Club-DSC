@@ -4,9 +4,10 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import {
   ADMIN_ROUTES,
-  EC_ROUTES,
+  DASHBOARD_ROUTES,
   NO_ACCESS,
   can,
+  deniedRedirect,
   parseAccess,
   satisfies,
   type Access,
@@ -75,7 +76,7 @@ export async function requireUser(): Promise<SignedIn> {
  */
 export async function requireAccess(req: Requirement): Promise<SignedIn> {
   const session = await requireUser();
-  if (!satisfies(session.access, req)) redirect("/dashboard?denied=1");
+  if (!satisfies(session.access, req)) redirect(deniedRedirect(session.access));
   return session;
 }
 
@@ -83,10 +84,15 @@ export async function requirePermission(permission: Permission): Promise<SignedI
   return requireAccess({ any: [permission] });
 }
 
-/** Guard for a page listed in EC_ROUTES / ADMIN_ROUTES. */
+/** Guard for a page listed in DASHBOARD_ROUTES / ADMIN_ROUTES. */
 export async function requireRoute(route: GuardedRoute): Promise<SignedIn> {
-  const routes: Record<GuardedRoute, Requirement> = { ...EC_ROUTES, ...ADMIN_ROUTES };
+  const routes: Record<GuardedRoute, Requirement> = { ...DASHBOARD_ROUTES, ...ADMIN_ROUTES };
   return requireAccess(routes[route]);
+}
+
+/** Guard for /dashboard itself: any Dashboard user (members incl. pending, role holders). */
+export async function requireDashboard(): Promise<SignedIn> {
+  return requireAccess({ standing: "dashboard" });
 }
 
 /** For server actions: throws instead of redirecting. */

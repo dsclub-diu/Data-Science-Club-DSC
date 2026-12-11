@@ -80,7 +80,7 @@ export function PositionsManager({ positions, grants, permissions, isSuperAdmin 
         <p className="mt-1 mb-4 text-sm text-muted-foreground">
           {isSuperAdmin ? "Tick a box to grant a permission to everyone currently holding that position." : "Read only. Only super admins can change permissions."}
         </p>
-        <div className="overflow-x-auto rounded-xl border border-border/60">
+        <div className="relative overflow-x-auto rounded-xl border border-border/60">
           <table className="table-fixed text-xs">
             <thead>
               <tr className="border-b border-border/60">

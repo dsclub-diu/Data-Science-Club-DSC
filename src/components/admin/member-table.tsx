@@ -1,18 +1,21 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Ban, Download, IdCard, MoreHorizontal, QrCode, RotateCcw } from "lucide-react";
+import { Ban, Download, IdCard, MoreHorizontal, Pencil, QrCode, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
-import { regenerateCards, suspendMembers, unsuspendMember } from "@/app/(admin)/admin/members/actions";
+import { editMemberDetails, regenerateCards, suspendMembers, unsuspendMember } from "@/app/(admin)/admin/members/actions";
 import { PersonAvatar } from "@/components/person-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { ActionResult } from "@/lib/action-result";
 import { formatMonthYear } from "@/lib/event-format";
+import { dateToMonth, DEPARTMENTS, type MemberDetailsInput } from "@/lib/membership";
 import { cn } from "@/lib/utils";
 
 export type DirectoryRow = {
@@ -35,6 +38,9 @@ export function MemberTable({ rows, canEdit, canExport }: { rows: DirectoryRow[]
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [suspendIds, setSuspendIds] = useState<string[] | null>(null);
   const [reason, setReason] = useState("");
+  const [editing, setEditing] = useState<{ row: DirectoryRow; v: MemberDetailsInput } | null>(null);
+  const openEdit = (r: DirectoryRow) => setEditing({ row: r, v: { student_id: r.student_id, department: r.department, batch: r.batch, expected_graduation: dateToMonth(r.expected_graduation) } });
+  const setField = (k: keyof MemberDetailsInput, val: string) => setEditing((e) => (e ? { ...e, v: { ...e.v, [k]: val } } : e));
   const [pending, start] = useTransition();
   const run = (fn: () => Promise<ActionResult>, after?: () => void) => start(async () => {
     const r = await fn();
@@ -60,7 +66,7 @@ export function MemberTable({ rows, canEdit, canExport }: { rows: DirectoryRow[]
           )}
         </div>
       )}
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[760px] text-sm">
           <thead className="text-left text-xs text-muted-foreground">
             <tr className="border-b border-border/60">
@@ -104,6 +110,8 @@ export function MemberTable({ rows, canEdit, canExport }: { rows: DirectoryRow[]
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" aria-label={`Actions for ${r.full_name ?? r.email}`} disabled={pending}><MoreHorizontal aria-hidden /></Button></DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => openEdit(r)}><Pencil aria-hidden /> Edit details…</DropdownMenuItem>
+                        <DropdownMenuSeparator />
                         {(r.status === "active" || r.status === "alumni") && (
                           <>
                             <DropdownMenuItem onSelect={() => run(() => regenerateCards([r.id], false))}><IdCard aria-hidden /> Regenerate card</DropdownMenuItem>
@@ -138,6 +146,44 @@ export function MemberTable({ rows, canEdit, canExport }: { rows: DirectoryRow[]
               <Button type="submit" variant="destructive" disabled={pending || reason.trim().length < 3}>Suspend</Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!editing} onOpenChange={(v) => { if (!v) setEditing(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit details</DialogTitle>
+            <DialogDescription>
+              Correct {editing?.row.full_name ?? editing?.row.email}&rsquo;s fixed details. The change is logged in the audit log
+              {editing && (editing.row.status === "active" || editing.row.status === "alumni") ? ", their ID card is redrawn, and the graduation month decides active or alumni." : "."}
+            </DialogDescription>
+          </DialogHeader>
+          {editing && (
+            <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); run(() => editMemberDetails(editing.row.id, editing.v), () => setEditing(null)); }}>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="ed-sid">Student ID</Label>
+                  <Input id="ed-sid" value={editing.v.student_id} onChange={(e) => setField("student_id", e.target.value)} required maxLength={20} inputMode="numeric" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ed-batch">Batch</Label>
+                  <Input id="ed-batch" value={editing.v.batch} onChange={(e) => setField("batch", e.target.value)} required maxLength={3} inputMode="numeric" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ed-dept">Department</Label>
+                  <Input id="ed-dept" list="ed-dept-list" value={editing.v.department} onChange={(e) => setField("department", e.target.value)} required maxLength={60} />
+                  <datalist id="ed-dept-list">{DEPARTMENTS.map((d) => <option key={d} value={d} />)}</datalist>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ed-grad">Expected graduation</Label>
+                  <Input id="ed-grad" type="month" value={editing.v.expected_graduation} onChange={(e) => setField("expected_graduation", e.target.value)} required />
+                </div>
+              </div>
+              <DialogFooter>
+                <DialogClose asChild><Button type="button" variant="outline">Cancel</Button></DialogClose>
+                <Button type="submit" disabled={pending}>Save</Button>
+              </DialogFooter>
+            </form>
+          )}
         </DialogContent>
       </Dialog>
     </section>

@@ -40,7 +40,7 @@ async function loadSource(memberId: string): Promise<Source | null> {
     position: (position as string | null) ?? null,
     status: m.status as "active" | "alumni",
     validUntil: formatMonthYear(m.expected_graduation as string),
-    verifyUrl: `${siteUrl()}/ec/verify/${m.verify_code}`,
+    verifyUrl: `${siteUrl()}/dashboard/verify/${m.verify_code}`,
     verifyCode: m.verify_code as string,
   };
   const fingerprint = createHash("sha256").update(JSON.stringify(data)).digest("hex").slice(0, 32);

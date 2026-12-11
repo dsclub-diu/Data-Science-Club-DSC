@@ -1,18 +1,17 @@
 import { Megaphone } from "lucide-react";
 import { AnnouncementList } from "@/components/announcement-list";
 import { getAnnouncements } from "@/lib/announcements";
-import { getSession } from "@/lib/auth";
 
 export const metadata = { title: "Announcements", description: "News from the Data Science Club, DIU." };
 
 export default async function Page() {
-  const [items, { user }] = await Promise.all([getAnnouncements(100), getSession()]);
+  const items = await getAnnouncements(100, { publicOnly: true });
   return (
     <main className="mx-auto w-full max-w-3xl space-y-6 px-4 py-10">
       <header className="glass rounded-2xl p-6 md:p-8">
         <h1 className="text-3xl font-bold">Announcements</h1>
         <p className="mt-2 text-muted-foreground">
-          News from the club.{!user && " Members see a few extra posts after signing in."}
+          News from the club. Members-only posts are in the member dashboard.
         </p>
       </header>
       {items.length === 0 ? (

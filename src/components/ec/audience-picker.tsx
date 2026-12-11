@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import { Users } from "lucide-react";
-import { previewRecipients, type Preview } from "@/app/(ec)/ec/email/actions";
+import { previewRecipients, type Preview } from "@/app/(dashboard)/dashboard/email/actions";
 import type { Audience } from "@/lib/bulk-email-types";
 
 export type Segment = { department: string; batch: string; n: number };

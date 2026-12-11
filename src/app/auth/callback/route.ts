@@ -1,6 +1,8 @@
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { safeNextPath } from "@/lib/permissions";
+import { LAST_ACTIVE_COOKIE } from "@/lib/session-policy";
 
 /** OAuth redirect target: exchanges the ?code for a session cookie. */
 export async function GET(request: Request) {
@@ -12,6 +14,10 @@ export async function GET(request: Request) {
     const supabase = await createClient();
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {
+      // A fresh sign-in starts the idle clock now (an old value would sign them straight out).
+      (await cookies()).set(LAST_ACTIVE_COOKIE, String(Date.now()), {
+        path: "/", sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 8 * 86_400,
+      });
       // Behind a proxy/load balancer (e.g. Vercel) the public host differs.
       const forwardedHost = request.headers.get("x-forwarded-host");
       const isLocal = process.env.NODE_ENV === "development";

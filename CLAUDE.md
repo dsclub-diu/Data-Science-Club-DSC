@@ -12,7 +12,7 @@ Data Science Club (DIU) web app: public site, member area, executive-committee (
 - nodemailer over SMTP (`src/lib/mailer.ts`)
 - next-themes (system default, choice saved in localStorage)
 
-Commands: `npm run dev`, `npm run build`, `npm run lint`, `npx tsc --noEmit`. Supabase CLI is a dev dependency: use `npx supabase ...`.
+Commands: `npm run dev`, `npm run build`, `npm run lint`, `npx tsc --noEmit`, `npm run test:db` (PGlite migration/RLS suite), `npm run test:e2e` (browser specs against a local Supabase stand-in; see `tests/README.md`). Supabase CLI is a dev dependency: use `npx supabase ...`.
 
 ## Environment
 Values live in `.env.local` (git-ignored). Never hardcode or commit them; `.env.example` lists the names only.
@@ -22,11 +22,11 @@ Values live in `.env.local` (git-ignored). Never hardcode or commit them; `.env.
 ## Folders
 ```
 src/app/(public)/       / , committee, events, gallery, join, announcements   (no auth)
-src/app/(member)/       dashboard, profile, id-card (+ card.png), resources, groups (signed in)
-src/app/(ec)/ec/        approvals, announce, email, verify (+ [code]), resources (permission-gated)
-src/app/(admin)/admin/  members (+ export CSV), positions, committee, content, audit, settings
-src/app/api/cron/       send-mail (Vercel Cron, CRON_SECRET)
-Each group has error.tsx; member/ec/admin have group loading.tsx, public pages per route (not /, the hero has its own loader).
+src/app/(dashboard)/dashboard/  overview, id-card (+ card.png), announcements, resources, groups (+ [id]), profile,
+                        approvals, announce, email, moderation, verify (+ [code])   (side nav; members + role holders)
+src/app/(admin)/admin/  members (+ export CSV), positions, committee, content, audit, settings, super-admins (side nav)
+src/app/api/cron/       send-mail (CRON_SECRET; Supabase pg_cron every 10 min, Vercel Cron daily backup)
+Each group has error.tsx; dashboard/admin have group loading.tsx, public pages per route (not /, the hero has its own loader).
 src/app/auth/           callback (OAuth code exchange), error, actions.ts (signOut)
 src/lib/supabase/       client.ts (browser), server.ts (RSC/actions + admin client), middleware.ts
 src/lib/permissions.ts  permission keys, route rules, pure helpers (edge-safe)
@@ -36,14 +36,18 @@ src/lib/email-queue.ts  enqueueEmail(s), PRIORITY, quotaToday(); mail-cron.ts dr
 src/lib/bulk-email.ts   audience check + recipients + queueBulk (messages.*)
 src/lib/markdown.ts     renderMarkdown (sanitising; used by previews, pages and email)
 src/lib/id-card-*.ts(x) card PNG render (next/og) + Storage cache; member-events.ts approve/reject side effects
+src/lib/groups.ts       study group schema + types
 src/lib/home.ts         home page data; content.ts schemas + Dhaka datetime; upload-image.ts browser resize+upload
 src/middleware.ts       session refresh + route gating
-src/components/         navbar, theme toggle, sign-in button, user menu, watermark, page-shell, section-nav,
+src/components/         navbar, theme toggle, sign-in button, user menu, watermark, page-shell, dashboard-shell + side-nav,
+                        idle-guard + signed-out-notice (session timeouts),
                         committee-tree, person-avatar, action-button, route-states, announcement-list,
                         home/, admin/, ec/, member/, profile/, join/, gallery/
 supabase/migrations/    001 profiles, 002 permissions, 003 public committee, 004 events, 005 gallery, 006 membership,
                         007 members, 008 email queue + id-cards, 009 profile visibility + avatars, 010 committee by term,
-                        011 admin read models, 012 announcements + resources, 013 home content
+                        011 admin read models, 012 announcements + resources, 013 home content,
+                        014 admin_update_member, 015 study groups, 016 mail cron (pg_net + Vault), 017 drop membership_applications,
+                        018 super admins + my_access standing + idle_timeout_minutes
 supabase/seed.sql       local-only seed (db reset); never runs on db push
 public/brand/           in-data-we-trust.png (fixed watermark behind every page)
 ```
@@ -52,10 +56,10 @@ public/brand/           in-data-we-trust.png (fixed watermark behind every page)
 Dark `#07080C`, light `#F5F6F8`, green `#6CCB4A` (primary), blue `#1E6FE8` (`#5B9BFF` on dark). Use the `brand-green` / `brand-blue` Tailwind colours and the `glass` utility for frosted panels. Headings: Space Grotesk (`font-heading`); body: Inter.
 
 ## Permission model
-- **No roles.** Access comes from committee positions. `profiles.is_super_admin` grants everything and can only be set by SQL (it isn't in the column UPDATE grant).
+- **No roles.** Access comes from committee positions. `profiles.is_super_admin` grants everything (has_permission() returns true for every key). It isn't in the column UPDATE grant: change it only through `set_super_admin(target, value)` (018: super admins only, audited `super_admin.grant`/`revoke`, refuses to remove the last one) from `/admin/super-admins`, or SQL.
 - Tables: `permissions` (17 fixed keys), `positions` (20 seeded, tier 1 = most senior, `max_holders` NULL = unlimited, President = 1), `position_permissions`, `committee_terms` (member, position, term_label, start_date, end_date), `audit_log`.
 - A term is **active** when `start_date <= today <= end_date` (NULL end = open-ended) and its position is `active`.
-- `public.has_permission(key)` is the single source of truth. **Every RLS policy must use it.** `public.my_access()` returns `{is_super_admin, permissions[]}` for the app.
+- `public.has_permission(key)` is the single source of truth. **Every RLS policy must use it.** `public.my_access()` returns `{is_super_admin, permissions[], member_status, on_committee}` for the app (`parseAccess`).
 - Holder limits: a trigger rejects terms whose date range overlaps existing holders once `max_holders` is reached; a check constraint pins President to 1.
 - Anti-escalation (RLS): `committee.manage` holders can't write their own terms. Tier 1–2 terms, tier 1–2 positions and `position_permissions` are super-admin only.
 - `audit_log` is append-only: a trigger blocks UPDATE/DELETE/TRUNCATE, even with the secret key. Privileged table changes are logged automatically. Server code logs other actions with `log_audit()` (secret key only).
@@ -63,20 +67,24 @@ Dark `#07080C`, light `#F5F6F8`, green `#6CCB4A` (primary), blue `#1E6FE8` (`#5B
 - Public committee listing: `public.current_committee()` (migration 003, security definer) returns current terms in active positions with **public fields only** (name, avatar, department, batch). Use it for public pages; never open `profiles` RLS or use the secret key for that. `/committee` reads it via `src/lib/committee.ts`.
 - Events (migration 004): public sees `published` + `cancelled`; drafts only with `events.manage`. Public pages also filter status explicitly, so managers never see drafts there. URL columns are constrained to `http(s)://`. Dates are always formatted in `Asia/Dhaka` (`src/lib/event-format.ts`), never the server's timezone.
 - Gallery (migration 005): `gallery_albums` (optional `event_id`) + `gallery_photos`, managed with `gallery.manage` (seeded to events.manage holders + Media & Press + Creative Designer). Photos are visible when their album is published. List/detail read the `gallery_album_cards` view (security invoker, so RLS applies; cover = first photo by `sort_order`). Uploads go to the public `gallery` Storage bucket (10 MB, jpeg/png/webp/avif; writes need `gallery.manage`). `next/image` optimises only our Storage URLs (`remotePatterns` from `NEXT_PUBLIC_SUPABASE_URL`, `canOptimizeImage()` in `src/lib/image-src.ts`); other URLs render `unoptimized`.
-- Membership (migration 006): `/join` signs people in, then shows the application form or its status. `membership_applications` (pending → approved | rejected, or pending → withdrawn by the applicant); at most one pending/approved per person. Reviewers need `members.approve` and can never review their own (RLS + trigger). Approval sets `profiles.member_since` (not client-writable). Applying needs no permission, like editing your own profile. Form validation lives in `src/lib/membership.ts` (shared by form and action); the DB re-checks. `/join?next=…` still bounces signed-in users straight to `next`.
-- Members (007): `members` is the real membership record (supersedes `membership_applications`, kept but unused). Status pending → active | rejected, active ↔ suspended, active → alumni (nightly `refresh_alumni_status`, pg_cron). bKash TrxID + fee; `verify_payment` then `approve_member` (assigns `DSC-YYYY-NNNN`, never own). `site_settings` single row (fee, bKash number/name; super admin edits). `review_queue()`, `verify_member(code)` for /ec.
-- Email (008): `email_queue` is server-only (secret key). Everything is queued; `/api/cron/send-mail` drains it every 10 min within `DAILY_SEND_LIMIT` (Dhaka day), priority transactional > digest > bulk, 3 attempts. Bulk mail respects `profiles.email_opt_out`.
+- Membership (migration 006): its `membership_applications` table was dropped in 017 (rows archived to `audit_log`). `/join` signs people in, then shows the `members` application form or its status. Form validation lives in `src/lib/membership.ts` (shared by form and action); the DB re-checks. `/join?next=…` still bounces signed-in users straight to `next`.
+- Members (007): `members` is the membership record. Status pending → active | rejected, active ↔ suspended, active → alumni (nightly `refresh_alumni_status`, pg_cron). bKash TrxID + fee; `verify_payment` then `approve_member` (assigns `DSC-YYYY-NNNN`, never own). `site_settings` single row (fee, bKash number/name; super admin edits). `review_queue()`, `verify_member(code)` for /dashboard/approvals and /dashboard/verify. Fixed fields (student ID, department, batch, graduation) are corrected only via `admin_update_member(...)` (014, `members.edit`, never own, audit `members.edit_details`).
+- Email (008): `email_queue` is server-only (secret key). Everything is queued; `/api/cron/send-mail` drains it every 10 min (016: pg_cron job `dsc-send-mail` → `call_send_mail()` → pg_net, reading Vault secrets `dsc_cron_secret` + `dsc_site_url`; `vercel.json` only a daily backup) within `DAILY_SEND_LIMIT` (Dhaka day), priority transactional > digest > bulk, 3 attempts. Bulk mail respects `profiles.email_opt_out`.
 - ID cards (008): private `id-cards` bucket, PNG cached per fingerprint (`ensureCard`). Profile (009): `show_*` toggles decide what the committee pages expose; public `avatars` bucket (own folder only).
 - Committee (010): `current_committee()` / `committee_by_term(label)` / `past_committee_terms()` return tree rows (`row_tier`, `row_order`; "equal to" positions share a row).
 - Admin (011): permission-checked definer read models `member_directory`, `member_status_counts`, `committee_candidates`, `committee_terms_admin` (`can_edit`), `audit_feed`, `audit_actions`. `log_audit_as(actor, …)` (secret key) records who did a secret-key action; use `logAudit()` in `src/lib/audit-server.ts`.
 - Announcements (012): `announcements` (audience public|members, pinned, status published|hidden, `emailed_at` server-only). Post = `announcements.post` (own edits), moderate = edit/hide/delete any. Members-only posts need an **active** member (`is_active_member()`). Read via `announcement_feed` view (adds `author_name()`, which only resolves people who posted).
-- Resources (012): `resources` pending → approved | rejected; share = `resources.post`, approve = `resources.moderate` (their own shares auto-approve). Approved visible to active + alumni members. `email_recipients(dept, batch, alumni)` (secret key) and `member_segments()` feed /ec/email.
+- Resources (012): `resources` pending → approved | rejected; share = `resources.post`, approve = `resources.moderate` (their own shares auto-approve). Approved visible to active + alumni members. `email_recipients(dept, batch, alumni)` (secret key) and `member_segments()` feed /dashboard/email.
 - Home (013): `home_blocks` (`about`, `join_cta`; seeded, edit-only, `events.manage`), `site_stats()` public counts, public `event-covers` bucket (events.manage). The gallery reuses 005's tables (no `gallery_items`).
+- Study groups (015): `study_groups` + `study_group_members`. Start = active member or `groups.create` (creator auto-joins, max 5 open each); join = active members; open groups visible to active + alumni; creator or `groups.manage` edits/deletes/removes members; hide = `groups.manage`. Discord invite only via `study_group_invite(id)` (members/creator/moderators); roster via `study_group_roster(id)` (respects show_* toggles); list reads `study_group_cards`.
 - Green **text** uses `text-brand-green-ink` (brand green fails contrast on the light background); `brand-green` is for fills, rings and the wordmark.
 
 ### App side
-- Route rules live in `EC_ROUTES` / `ADMIN_ROUTES` in `src/lib/permissions.ts`. To enter `/ec` or `/admin` you need access to at least one page in it; `/admin/settings` is super admin only.
-- Checks happen in three places, all reading those tables: middleware, section layouts, and each page (`await requireRoute("/admin/…")`). When you add an EC or admin page, add its rule to the table **and** call `requireRoute` in the page.
+- **Public site is the same for everyone** (same navbar and pages; public pages show public announcements only). The only difference: people with a Dashboard (`hasDashboard`: members pending/active/alumni, or any role = super admin, active term or any permission) get "Dashboard" instead of "Join" in the navbar and avatar menu, and every Join button becomes "Dashboard" ("View application" when pending): use `joinCta()`. Rejected/suspended members and people who never applied see Join (`/join` shows their status).
+- The side nav (`DashboardShell`, groups Member / Committee tools / Admin from `SIDE_NAV` filtered by `sideNavFor(access)`) appears only on `/dashboard/*` and `/admin/*`; a drawer on phones. Pending applicants only get Overview.
+- Route rules live in `DASHBOARD_ROUTES` / `ADMIN_ROUTES` in `src/lib/permissions.ts` (`standing`: "dashboard" | "full" | "card", plus permissions). `/admin` needs access to at least one admin page; `/admin/settings` and `/admin/super-admins` are super admin only. Denied → `/dashboard?denied=1` (or `/join` without a Dashboard).
+- Checks happen in three places, all reading those tables: middleware, section layouts, and each page (`await requireRoute("/dashboard/…" | "/admin/…")`). When you add a page, add its rule to the table, to `SIDE_NAV` if it belongs in the menu, **and** call `requireRoute` in the page. Old `/ec/*`, `/profile`, `/id-card`, `/resources`, `/groups` URLs redirect (next.config.ts; printed QR codes use `/ec/verify/<code>`).
+- Sessions (`src/lib/session-policy.ts`): idle sign-out after `site_settings.idle_timeout_minutes` (default 30; `/admin` pages max 15) with a 60 s warning, shared across tabs via the `dsc_last_active` cookie + BroadcastChannel (`IdleGuard` in the root layout); middleware also enforces it and a 7-day absolute limit (access token `amr` time). Both end at `/?signed_out=idle|expired` (`SignedOutNotice`).
 - Server actions: `assertPermission(key)` / `assertAccess(req)`, which throw instead of redirecting. Return `ActionResult` (`src/lib/action-result.ts`; `friendlyDbError` maps DB errors) and toast it with sonner.
 - UI checks (`can`, `satisfies`, `visibleRoutes`) only decide what to show. RLS is the real enforcement.
 
@@ -85,7 +93,7 @@ Dark `#07080C`, light `#F5F6F8`, green `#6CCB4A` (primary), blue `#1E6FE8` (`#5B
 - Functions: `set search_path = ''`, schema-qualify everything. Use `security definer` only when the function must bypass RLS, and revoke execute from `anon`/`authenticated` unless clients need it.
 - Avoid reserved words as parameter names (e.g. `position`); use a `p_` prefix.
 - Supabase grants new tables to `anon`/`authenticated` by default: revoke, then grant only what's needed.
-- No local Docker or psql. Migrations have been tested with PGlite (`@electric-sql/pglite`) plus a stub `auth` schema (`auth.users`, `auth.uid()` reading `request.jwt.claim.sub`, roles `anon`/`authenticated`/`service_role`).
+- No local Docker or psql. Migrations are tested with PGlite in `tests/db/migrations.test.mjs` (stub `auth` schema: `auth.users`, `auth.uid()` reading `request.jwt.claim.sub`, roles `anon`/`authenticated`/`service_role`; stub storage, Vault, pg_net). Add tests there for every new migration, and an e2e spec in `tests/e2e/` for new pages.
 
 ## Home hero (`src/components/hero/`)
 Port of `reference/hero.html` (three.js, pinned to 0.160.0 to match the reference). `shaders.ts` is verbatim; keep `engine.ts` close to the original so the look doesn't drift. `hero-stage.tsx` is loaded with `next/dynamic` (`ssr: false`); `hero.tsx` server-renders the loader. The hero section is one viewport tall (`calc(100dvh+0.25rem)`, md `calc(100dvh-1.75rem)`, pulled up under the navbar); real page scroll over `SCROLL_SPAN_VH` (0.42 viewport, smoothed by `SCROLL_FOLLOW`) drives the story. The stage is `fixed` until the handoff; content scrolls over it with `z-10`. The navbar is hidden while the loader shows (`data-hero-loader`). Once "IN DATA we trust" forms, the canvas hides and the fixed site `Watermark` (same image, same size and centre, verified pixel-identical) takes over, then shrinks/fades to its resting opacity (light 0.18, dark 0.22) over the next `FADE_SPAN_VH` (0.336 viewport) while content (glass panels) scrolls over it; scrolling back reverses. The engine drives it via `setWatermark()` in `src/lib/watermark.ts` (CSS vars `--wm-t`, `--wm-size-t`, `--wm-on`); keep the `.wm-art` hero size in `globals.css` in sync with `imgFit(END, 0.82, 0.62)` in `engine.ts`. Assets live in `public/brand/`; `*-dark.png` files are precomputed "lifted" dark-mode variants.

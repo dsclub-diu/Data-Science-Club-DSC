@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { Eye, EyeOff, Lock, Mail, Pencil, Pin, Send, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { deleteAnnouncement, emailAnnouncement, saveAnnouncement, setAnnouncementStatus } from "@/app/(ec)/ec/announce/actions";
+import { deleteAnnouncement, emailAnnouncement, saveAnnouncement, setAnnouncementStatus } from "@/app/(dashboard)/dashboard/announce/actions";
 import { AudiencePicker, type Segment } from "@/components/ec/audience-picker";
 import { MarkdownField } from "@/components/ec/markdown-field";
 import { Badge } from "@/components/ui/badge";

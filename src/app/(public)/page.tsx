@@ -7,6 +7,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { getSession } from "@/lib/auth";
 import { getHomeData } from "@/lib/home";
+import { joinCta } from "@/lib/permissions";
 
 const PILLARS = [
   { icon: BarChart3, title: "Analytics", body: "Hands-on workshops in Python, SQL and visualization." },
@@ -15,7 +16,8 @@ const PILLARS = [
 ];
 
 export default async function HomePage() {
-  const [home, { user }] = await Promise.all([getHomeData(), getSession()]);
+  const [home, { user, access }] = await Promise.all([getHomeData(), getSession()]);
+  const cta = joinCta(!!user, access);
   return (
     <>
       <Hero />
@@ -32,7 +34,7 @@ export default async function HomePage() {
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Button asChild size="lg">
-              <Link href="/join">Join the club <ArrowRight /></Link>
+              <Link href={cta.href}>{cta.label} <ArrowRight /></Link>
             </Button>
             <Button asChild size="lg" variant="outline" className="glass">
               <Link href="/events">Upcoming events</Link>
@@ -55,7 +57,7 @@ export default async function HomePage() {
           <CommitteeSection committee={home.committee} />
           <GalleryStrip photos={home.strip} />
           <EventsSection id="past-h" title="Past events" events={home.past} past />
-          <JoinSection block={home.blocks.join_cta} signedIn={!!user} />
+          <JoinSection block={home.blocks.join_cta} cta={cta} />
         </div>
       </main>
     </>

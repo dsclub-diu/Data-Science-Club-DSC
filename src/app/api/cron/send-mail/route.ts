@@ -5,7 +5,10 @@ import { drainQueue } from "@/lib/mail-cron";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-/** Vercel Cron (every 10 minutes): send queued email. Needs CRON_SECRET. */
+/**
+ * Send queued email. Called every 10 minutes by Supabase pg_cron + pg_net
+ * (migration 016) and once a day by Vercel Cron as a backup. Needs CRON_SECRET.
+ */
 async function handle(req: Request) {
   if (!isCronAuthorized(req)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   try {

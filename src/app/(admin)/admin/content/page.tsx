@@ -54,13 +54,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
     body = (
       <div className="grid gap-4 sm:grid-cols-2">
         {can(access, "announcements.moderate") && (
-          <Link href="/ec/announce" className="glass rounded-2xl p-6 hover:ring-1 hover:ring-brand-green/50">
+          <Link href="/dashboard/announce" className="glass rounded-2xl p-6 hover:ring-1 hover:ring-brand-green/50">
             <Megaphone className="size-6 text-brand-blue" aria-hidden /><h2 className="mt-3 font-semibold">Announcements</h2>
             <p className="text-sm text-muted-foreground">Edit, hide or delete any announcement.</p>
           </Link>
         )}
         {can(access, "resources.moderate") && (
-          <Link href="/ec/resources" className="glass rounded-2xl p-6 hover:ring-1 hover:ring-brand-green/50">
+          <Link href="/dashboard/moderation" className="glass rounded-2xl p-6 hover:ring-1 hover:ring-brand-green/50">
             <BookOpen className="size-6 text-brand-blue" aria-hidden /><h2 className="mt-3 font-semibold">Resources</h2>
             <p className="text-sm text-muted-foreground">Approve links members share.</p>
           </Link>

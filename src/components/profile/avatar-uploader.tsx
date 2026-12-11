@@ -4,7 +4,7 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Camera, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { setAvatar } from "@/app/(member)/profile/actions";
+import { setAvatar } from "@/app/(dashboard)/dashboard/profile/actions";
 import { PersonAvatar } from "@/components/person-avatar";
 import { Button } from "@/components/ui/button";
 import { AVATAR_MAX_PX } from "@/lib/profile";

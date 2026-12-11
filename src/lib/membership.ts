@@ -68,6 +68,10 @@ export const applicationSchema = z.object({
   consent: z.boolean().refine((v) => v, "Please agree to continue."),
 });
 
+/** The fixed fields an admin can correct after approval (admin_update_member). */
+export const memberDetailsSchema = applicationSchema.pick({ student_id: true, department: true, batch: true, expected_graduation: true });
+export type MemberDetailsInput = z.input<typeof memberDetailsSchema>;
+
 /** What the form holds (before transforms). */
 export type ApplicationInput = z.input<typeof applicationSchema>;
 /** What the action stores (after transforms). */

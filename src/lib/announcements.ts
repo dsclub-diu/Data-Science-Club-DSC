@@ -8,13 +8,15 @@ export type Announcement = {
 export const ANNOUNCEMENT_COLUMNS = "id, title, body, audience, pinned, status, published_at, emailed_at, created_by, updated_at, author_name";
 
 /**
- * Published announcements the current visitor may see (RLS decides whether
- * members-only posts are included). Pinned first, then newest.
+ * Published announcements, pinned first, then newest. Public pages pass
+ * `publicOnly` so every visitor sees the same site; the member area leaves it
+ * off and RLS decides whether members-only posts are included.
  */
-export async function getAnnouncements(limit = 50): Promise<Announcement[]> {
+export async function getAnnouncements(limit = 50, { publicOnly = false } = {}): Promise<Announcement[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase.from("announcement_feed").select(ANNOUNCEMENT_COLUMNS)
-    .eq("status", "published").order("pinned", { ascending: false }).order("published_at", { ascending: false }).limit(limit);
+  let query = supabase.from("announcement_feed").select(ANNOUNCEMENT_COLUMNS).eq("status", "published");
+  if (publicOnly) query = query.eq("audience", "public");
+  const { data, error } = await query.order("pinned", { ascending: false }).order("published_at", { ascending: false }).limit(limit);
   if (error) {
     console.error("[announcements] load failed:", error.message);
     return [];

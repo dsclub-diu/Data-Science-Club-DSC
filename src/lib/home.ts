@@ -16,7 +16,7 @@ export async function getHomeData() {
     supabase.rpc("site_stats"),
     getEvents(),
     getCommittee(),
-    getAnnouncements(3),
+    getAnnouncements(3, { publicOnly: true }),
     galleryStrip(),
   ]);
   if (blocks.error) console.error("[home] blocks failed:", blocks.error.message);

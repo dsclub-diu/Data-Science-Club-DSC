@@ -1,0 +1,254 @@
+import { browser, BASE, MOCK, page, go, shot, text, ok, done, sql, id, sleep, typeIn, errs } from "./lib.mjs";
+const toast = async (p, re, ms = 20000) => { try { await p.waitForFunction((s) => [...document.querySelectorAll("[data-sonner-toast]")].some((t) => new RegExp(s).test(t.innerText)), { timeout: ms }, re.source); return true; } catch { console.log("   toasts:", await p.evaluate(() => [...document.querySelectorAll("[data-sonner-toast]")].map((t) => t.innerText).join(" | "))); return false; } };
+const click = async (p, label, scope = "body") => {
+  const h = (await p.evaluateHandle((s, l) => [...document.querySelector(s).querySelectorAll("button,a")].find((x) => x.textContent.trim().startsWith(l)) ?? null, scope, label)).asElement();
+  if (!h) throw new Error("no button " + label); await h.click();
+};
+const navLinks = (p) => p.$$eval("header[data-navbar] nav ul a", (as) => as.map((a) => `${a.textContent.trim()}=${new URL(a.href).pathname}`));
+const sideNav = (p) => p.evaluate(() => {
+  const nav = document.querySelector('aside nav[aria-label="Dashboard"]');
+  if (!nav) return null;
+  return [...nav.querySelectorAll(":scope > div > div")].map((g) => `${g.querySelector("p").textContent}: ${[...g.querySelectorAll("a")].map((a) => a.textContent.trim()).join(", ")}`);
+});
+const path = (p) => new URL(p.url()).pathname + new URL(p.url()).search;
+const close = (p) => p.browserContext().close();
+
+// Same members-only post for the announcement checks.
+await sql(`insert into announcements (title, body, audience, created_by) values ('Members pizza night', 'Only for members', 'members', $1)`, [id(2)]);
+await sql(`insert into announcements (title, body, audience, created_by) values ('Public workshop Friday', 'All welcome', 'public', $1)`, [id(2)]);
+
+const PUBLIC3 = ["Committee=/committee", "Events=/events", "Gallery=/gallery"];
+const ROLES = [
+  { who: null, name: "visitor", last: "Join=/join", cta: "Join the club", dash: false },
+  { who: 3, name: "signed-in, not applied", last: "Join=/join", cta: "Join the club", dash: false },
+  { who: 6, name: "rejected", last: "Join=/join", cta: "Join the club", dash: false },
+  { who: 12, name: "suspended", last: "Join=/join", cta: "Join the club", dash: false },
+  { who: 4, name: "pending", last: "Dashboard=/dashboard", cta: "View application", dash: true,
+    side: ["Member: Overview"] },
+  { who: 7, name: "member", last: "Dashboard=/dashboard", cta: "Dashboard", dash: true,
+    side: ["Member: Overview, ID card, Announcements, Resources, Groups, Profile"] },
+  { who: 8, name: "alumni", last: "Dashboard=/dashboard", cta: "Dashboard", dash: true,
+    side: ["Member: Overview, ID card, Announcements, Resources, Groups, Profile"] },
+  { who: 11, name: "EC treasurer", last: "Dashboard=/dashboard", cta: "Dashboard", dash: true,
+    side: ["Member: Overview, ID card, Announcements, Resources, Groups, Profile", "Committee tools: Post announcement, Verify an ID", "Admin: Members"] },
+  { who: 10, name: "EC PR", last: "Dashboard=/dashboard", cta: "Dashboard", dash: true,
+    side: ["Member: Overview, ID card, Announcements, Resources, Groups, Profile", "Committee tools: Post announcement, Bulk email", "Admin: Content"] },
+  { who: 2, name: "EC GS", last: "Dashboard=/dashboard", cta: "Dashboard", dash: true,
+    side: ["Member: Overview, ID card, Announcements, Resources, Groups, Profile", "Committee tools: Approvals, Post announcement, Bulk email, Resource moderation, Verify an ID", "Admin: Members, Committee, Content, Audit log"] },
+  { who: 1, name: "super admin (no membership)", last: "Dashboard=/dashboard", cta: "Dashboard", dash: true,
+    side: ["Member: Overview, Announcements, Resources, Groups, Profile", "Committee tools: Approvals, Post announcement, Bulk email, Resource moderation, Verify an ID", "Admin: Members, Positions, Committee, Content, Settings, Audit log, Super admins"] },
+];
+
+for (const r of ROLES) {
+  const p = await page(r.who);
+  await go(p, "/");
+  const links = await navLinks(p);
+  ok(`${r.name}: navbar = public 3 + ${r.last}`, JSON.stringify(links) === JSON.stringify([...PUBLIC3, r.last]));
+  const hero = await p.$eval("main section a", (a) => [a.textContent.trim(), new URL(a.href).pathname]);
+  ok(`${r.name}: home hero CTA "${hero[0]}"`, hero[0].startsWith(r.cta) && hero[1] === (r.dash ? "/dashboard" : "/join"));
+  const joinCta = await p.$eval("#join-h", (h) => h.parentElement.querySelector("a").textContent.trim());
+  ok(`${r.name}: home join section "${joinCta}"`, r.dash ? joinCta === r.cta : joinCta === "Apply for membership");
+  ok(`${r.name}: no side nav on public pages`, !(await p.$("aside nav")) && (await go(p, "/events"), !(await p.$("aside nav"))));
+  if (r.who) {
+    await p.click('button[aria-label="Account menu"]'); await sleep(300);
+    const menu = await p.$$eval("[role=menuitem]", (els) => els.map((e) => e.textContent.trim()));
+    ok(`${r.name}: avatar menu ${r.dash ? "has Dashboard" : "has Join, no Dashboard"}`, r.dash ? menu.includes("Dashboard") : menu.includes("Join the club") && !menu.includes("Dashboard"));
+    await p.keyboard.press("Escape");
+  }
+  await go(p, "/dashboard");
+  if (!r.dash) {
+    ok(`${r.name}: /dashboard -> ${r.who ? "/join" : "sign in"} (${path(p)})`, path(p).startsWith("/join"));
+  } else {
+    const sn = await sideNav(p);
+    ok(`${r.name}: side nav ${JSON.stringify(sn)}`, JSON.stringify(sn) === JSON.stringify(r.side));
+  }
+  await close(p);
+}
+
+// ---------- server-side guards (direct URLs)
+const guard = async (who, url, want, label) => { const p = await page(who); await go(p, url); const got = path(p); ok(`${label}: ${url} -> ${got}`, got.startsWith(want)); await close(p); };
+await guard(4, "/dashboard/resources", "/dashboard?denied=1", "pending");
+await guard(4, "/dashboard/id-card", "/dashboard?denied=1", "pending");
+await guard(4, "/admin/members", "/dashboard?denied=1", "pending");
+await guard(7, "/dashboard/approvals", "/dashboard?denied=1", "member");
+await guard(7, "/admin", "/dashboard?denied=1", "member");
+await guard(7, "/admin/settings", "/dashboard?denied=1", "member");
+await guard(11, "/dashboard/email", "/dashboard?denied=1", "treasurer");
+await guard(2, "/admin/super-admins", "/dashboard?denied=1", "GS");
+await guard(2, "/admin/settings", "/dashboard?denied=1", "GS");
+await guard(1, "/dashboard/id-card", "/dashboard?denied=1", "super admin without card");
+await guard(3, "/admin/members", "/join", "not applied");
+await guard(null, "/admin/members", "/join?next=", "visitor");
+await guard(7, "/dashboard/groups", "/dashboard/groups", "member allowed");
+await guard(1, "/admin/super-admins", "/admin/super-admins", "super admin allowed");
+// old URLs
+await guard(7, "/id-card", "/dashboard/id-card", "old /id-card");
+await guard(7, "/groups", "/dashboard/groups", "old /groups");
+await guard(7, "/profile", "/dashboard/profile", "old /profile");
+await guard(2, "/ec/approvals", "/dashboard/approvals", "old /ec/approvals");
+await guard(2, "/ec/resources", "/dashboard/moderation", "old /ec/resources");
+const code = (await sql(`select verify_code from members where id=$1`, [id(7)]))[0].verify_code;
+await guard(2, `/ec/verify/${code}`, `/dashboard/verify/${code}`, "printed QR code");
+{ const p = await page(2); await go(p, `/dashboard/verify/${code}`); ok("verify page works under /dashboard", (await text(p)).includes("Mahin Hasan")); await close(p); }
+
+// ---------- announcements: public same for all; members-only in dashboard
+{
+  const m = await page(7); await go(m, "/announcements"); let t = await text(m);
+  ok("public /announcements: member sees public only", t.includes("Public workshop Friday") && !t.includes("Members pizza night"));
+  await go(m, "/dashboard/announcements"); t = await text(m);
+  ok("dashboard announcements: members-only too", t.includes("Members pizza night") && t.includes("Public workshop Friday"));
+  await close(m);
+}
+
+// ---------- pending overview
+{ const p = await page(4); await go(p, "/dashboard"); const t = await text(p); ok("pending overview shows application status", t.includes("Your application status") && /TrxID/.test(t)); await shot(p, "s12-pending-overview", false); await close(p); }
+
+// ---------- mobile drawer
+{
+  const p = await page(2, { width: 375, height: 800 }); await go(p, "/dashboard");
+  ok("mobile: no desktop side nav visible", !(await p.$eval("aside", (a) => a.offsetParent !== null)));
+  await click(p, "Dashboard menu"); await p.waitForSelector('[role=dialog] nav[aria-label="Dashboard"]');
+  await shot(p, "s12-mobile-drawer", false);
+  const items = await p.$$eval('[role=dialog] nav a', (as) => as.map((a) => a.textContent.trim()));
+  ok("drawer lists GS items", items.includes("Approvals") && items.includes("Audit log") && !items.includes("Super admins"));
+  await click(p, "Approvals", "[role=dialog]");
+  await p.waitForFunction(() => location.pathname === "/dashboard/approvals" && !document.querySelector("[role=dialog]"), { timeout: 20000 });
+  ok("drawer navigates and closes", true);
+  const over = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  ok("mobile: no horizontal overflow", !over);
+  await close(p);
+}
+
+// ---------- settings: fee/bKash -> join page; idle minutes saved
+{
+  const s = await page(1); await go(s, "/admin/settings");
+  await typeIn(s, "#s-fee", "250"); await typeIn(s, "#s-num", "01811223344"); await typeIn(s, "#s-name", "DSC Treasury");
+  await click(s, "Save"); ok("settings saved", await toast(s, /Settings saved/));
+  const j = await page(3); await go(j, "/join"); const t = await text(j);
+  ok("join page shows new fee + bKash", t.includes("৳250") && t.includes("01811223344") && t.includes("DSC Treasury"));
+  await close(j);
+  await typeIn(s, "#s-idle", "3");
+  ok("idle < 5 refused (field min=5)", await s.$eval("#s-idle", (i) => i.validity.rangeUnderflow));
+  await typeIn(s, "#s-idle", "30");
+  await click(s, "Save", "form:has(#s-idle)"); ok("idle minutes saved", await toast(s, /Idle sign-out set to 30 minutes/));
+  await shot(s, "s12-settings", true);
+  await close(s);
+}
+
+// ---------- super admins page
+{
+  const s = await page(1); await go(s, "/admin/super-admins"); let t = await text(s);
+  ok("list: only Samira, revoke disabled (last one)", t.includes("Current super admins (1)") && await s.$eval("section button", (b) => b.disabled));
+  await go(s, "/admin/super-admins?q=Mahin");
+  await click(s, "Make super admin"); await s.waitForSelector("[role=dialog]");
+  ok("grant asks for confirmation", (await text(s, "[role=dialog]")).includes("Make Mahin Hasan super admin?"));
+  await click(s, "Yes, make super admin", "[role=dialog]"); ok("granted", await toast(s, /Super admin granted/));
+  ok("audit: grant", (await sql(`select actor_id, target_id from audit_log where action='super_admin.grant' order by id desc limit 1`))[0]?.target_id === id(7));
+  await go(s, "/admin/super-admins"); t = await text(s); ok("list now 2", t.includes("Current super admins (2)"));
+  await shot(s, "s12-super-admins", true);
+  // Mahin now sees Super admins in his side nav
+  const m = await page(7); await go(m, "/dashboard"); ok("new super admin gets admin group", JSON.stringify(await sideNav(m)).includes("Super admins")); await close(m);
+  // revoke Mahin
+  const btn = (await s.evaluateHandle(() => [...document.querySelectorAll("li")].find((li) => li.innerText.includes("Mahin Hasan"))?.querySelector("button"))).asElement();
+  await btn.click(); await s.waitForSelector("[role=dialog]");
+  ok("revoke asks for confirmation", (await text(s, "[role=dialog]")).includes("Revoke super admin from Mahin Hasan?"));
+  await click(s, "Yes, revoke", "[role=dialog]"); ok("revoked", await toast(s, /Super admin revoked/));
+  ok("audit: revoke", (await sql(`select count(*)::int n from audit_log where action='super_admin.revoke'`))[0].n === 1);
+  await close(s);
+}
+
+// ---------- idle timeout (client), cross-tab, admin 15 min, server check, absolute 7 days
+const setLast = (p, msAgo) => p.evaluate((ago) => { document.cookie = `dsc_last_active=${Date.now() - ago}; path=/`; }, msAgo);
+{
+  const ctx = await browser.createBrowserContext();
+  const sess = await (await fetch(`${MOCK}/__session?uid=${id(7)}`)).json();
+  await ctx.setCookie({ name: "sb-127-auth-token", value: "base64-" + Buffer.from(JSON.stringify(sess)).toString("base64url"), domain: "localhost", path: "/" });
+  const a = await ctx.newPage(), b = await ctx.newPage();
+  a.on("pageerror", (e) => errs.push(e.message)); b.on("pageerror", (e) => errs.push(e.message));
+  await a.goto(BASE + "/dashboard", { waitUntil: "networkidle2" }); await b.goto(BASE + "/dashboard/resources", { waitUntil: "networkidle2" });
+  ok("activity cookie set on load", (await a.evaluate(() => document.cookie)).includes("dsc_last_active="));
+  await setLast(a, 30 * 60_000 - 40_000); // 40 s left
+  await a.waitForSelector("[data-testid=idle-warning]", { timeout: 5000 });
+  ok("warning dialog in tab A", (await text(a, "[data-testid=idle-warning]")).match(/signed out in \d+ seconds/));
+  await b.waitForSelector("[data-testid=idle-warning]", { timeout: 5000 });
+  ok("warning in tab B too (shared)", true);
+  await shot(a, "s12-idle-warning", false);
+  await click(b, "Stay signed in", "[data-testid=idle-warning]");
+  await a.waitForFunction(() => !document.querySelector("[data-testid=idle-warning][data-state=open]"), { timeout: 5000 }); // hidden tab: close animation waits until visible
+  ok("Stay signed in in tab B closes tab A's warning", true);
+  await a.bringToFront();
+  // activity (not the button) in tab A while no warning keeps it alive
+  await setLast(a, 30 * 60_000 - 70_000); await a.mouse.move(10, 10); await a.mouse.move(200, 200); await sleep(1500);
+  ok("mouse activity resets the clock", !(await a.$("[data-testid=idle-warning][data-state=open]")));
+  // expire: both tabs go home with the notice
+  await setLast(a, 30 * 60_000 + 2_000);
+  await a.waitForFunction(() => location.pathname === "/" , { timeout: 20000 });
+  await b.waitForFunction(() => location.pathname === "/" , { timeout: 20000 });
+  ok("tab A signed out -> home", true);
+  ok("notice shown", await toast(a, /Signed out for inactivity/));
+  ok("tab B followed", (await b.evaluate(() => location.pathname)) === "/");
+  await sleep(1000);
+  const cookieNames = (await a.cookies()).map((c) => c.name);
+  const nav = await a.$eval("header[data-navbar]", (h) => h.textContent.replace(/\s+/g, " ").trim());
+  ok(`really signed out (cookies: ${cookieNames.join(",")}; navbar: ${nav})`, !cookieNames.some((n) => n.startsWith("sb-")) && nav.includes("Sign in"));
+  await shot(a, "s12-signed-out-notice", false);
+  await ctx.close();
+}
+{ // admin pages: 15 minutes even though the setting is 30
+  const p = await page(1); await go(p, "/admin/members");
+  await setLast(p, 15 * 60_000 - 30_000);
+  await p.waitForSelector("[data-testid=idle-warning]", { timeout: 5000 }); ok("admin page warns at 15 min", true);
+  await click(p, "Stay signed in", "[data-testid=idle-warning]");
+  await go(p, "/dashboard"); await setLast(p, 15 * 60_000 - 30_000); await sleep(2500);
+  ok("dashboard page: no warning at 15 min (setting 30)", !(await p.$("[data-testid=idle-warning][data-state=open]")));
+  await close(p);
+}
+{ // server-side idle check: stale cookie, request arrives (laptop slept, JS never ran)
+  const p = await page(7); await go(p, "/");
+  await setLast(p, 31 * 60_000);
+  await p.goto(BASE + "/dashboard", { waitUntil: "networkidle2" });
+  ok(`server idle check -> home (${path(p)})`, new URL(p.url()).pathname === "/");
+  ok("server idle: notice", await toast(p, /Signed out for inactivity/));
+  await close(p);
+}
+{ // absolute 7 days, even when active
+  const ctx = await browser.createBrowserContext();
+  const sess = await (await fetch(`${MOCK}/__session?uid=${id(7)}&auth_at=${Math.floor(Date.now() / 1000) - 8 * 86400}`)).json();
+  await ctx.setCookie({ name: "sb-127-auth-token", value: "base64-" + Buffer.from(JSON.stringify(sess)).toString("base64url"), domain: "localhost", path: "/" },
+    { name: "dsc_last_active", value: String(Date.now()), domain: "localhost", path: "/" });
+  const p = await ctx.newPage(); await p.goto(BASE + "/dashboard", { waitUntil: "networkidle2" });
+  ok(`8-day-old sign-in -> home (${new URL(p.url()).pathname})`, new URL(p.url()).pathname === "/");
+  ok("expired notice", await toast(p, /expired after 7 days/));
+  const fresh = await (await fetch(`${MOCK}/__session?uid=${id(7)}&auth_at=${Math.floor(Date.now() / 1000) - 6 * 86400}`)).json();
+  await ctx.setCookie({ name: "sb-127-auth-token", value: "base64-" + Buffer.from(JSON.stringify(fresh)).toString("base64url"), domain: "localhost", path: "/" });
+  await p.goto(BASE + "/dashboard", { waitUntil: "networkidle2" });
+  ok("6-day-old sign-in still fine", new URL(p.url()).pathname === "/dashboard");
+  await ctx.close();
+}
+
+// ---------- 375 px sweep of the new pages, both themes
+const SWEEP = [[null, "/"], [4, "/dashboard"], [7, "/dashboard"], [7, "/dashboard/announcements"], [7, "/dashboard/groups"], [7, "/dashboard/id-card"],
+  [7, "/dashboard/profile"], [2, "/dashboard/approvals"], [2, "/dashboard/moderation"], [1, "/admin/super-admins"], [1, "/admin/settings"], [1, "/admin/members"]];
+for (const scheme of ["dark", "light"]) for (const [who, u] of SWEEP) {
+  const p = await page(who, { width: 375, height: 800, scheme }); const s = await go(p, u);
+  const over = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  ok(`${scheme} 375 ${u} as ${who ?? "anon"}: ${s}${over ? " OVERFLOW" : ""}`, s === 200 && !over && path(p).startsWith(u));
+  await close(p);
+}
+{ const p = await page(2); await go(p, "/dashboard/approvals"); await shot(p, "s12-desktop-gs-dark", false); await close(p); }
+{ const p = await page(1, { scheme: "light" }); await go(p, "/admin/members"); await shot(p, "s12-desktop-admin-light", false); await close(p); }
+// Sign out from the avatar menu: home page, signed-out navbar, no auth cookie.
+{
+  const p = await page(7); await go(p, "/dashboard");
+  await p.click('button[aria-label="Account menu"]');
+  await p.waitForSelector("[role=menuitem]");
+  const item = await p.evaluateHandle(() => [...document.querySelectorAll("[role=menuitem]")].find((x) => x.textContent.trim() === "Sign out"));
+  await Promise.all([p.waitForNavigation({ waitUntil: "networkidle2", timeout: 30000 }).catch(() => null), item.click()]);
+  await p.waitForFunction(() => location.pathname === "/", { timeout: 20000 }).catch(() => null);
+  await sleep(1000);
+  const nav = await p.$eval("header[data-navbar]", (h) => h.textContent.replace(/\s+/g, " ").trim());
+  const cookies = (await p.cookies()).map((c) => c.name);
+  ok(`menu sign out -> home, signed-out navbar (${nav})`, new URL(p.url()).pathname === "/" && nav.includes("Sign in") && !nav.includes("Dashboard") && !cookies.some((n) => n.startsWith("sb-")));
+  await close(p);
+}
+await done();

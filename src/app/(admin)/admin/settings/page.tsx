@@ -20,7 +20,7 @@ export default async function Page() {
     <main className="mx-auto w-full max-w-4xl space-y-6 px-4 py-8">
       <header className="glass rounded-2xl p-6">
         <h1 className="text-3xl font-bold">Settings</h1>
-        <p className="mt-1 text-muted-foreground">Membership fee, bKash details and email. Super admins only.</p>
+        <p className="mt-1 text-muted-foreground">Membership fee, bKash details, sessions and email. Super admins only.</p>
       </header>
       <SettingsForm settings={settings} email={user.email ?? ""} />
       <section className="glass rounded-2xl p-6" aria-labelledby="mail-heading">

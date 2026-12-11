@@ -64,7 +64,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
       ) : (
         <>
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <nav aria-label="Status" className="overflow-x-auto">
+            <nav aria-label="Status" className="relative overflow-x-auto">
               <ul className="glass flex w-max gap-1 rounded-xl p-1">
                 {TABS.map(([k, label]) => {
                   const active = (k === "all" ? null : k) === status;

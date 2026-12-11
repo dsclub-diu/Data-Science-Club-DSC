@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
-import { shareResource } from "@/app/(member)/resources/actions";
+import { shareResource } from "@/app/(dashboard)/dashboard/resources/actions";
 import { Button } from "@/components/ui/button";
 import { parseTags, RESOURCE_TYPES, resourceSchema, typeLabel, type ResourceType } from "@/lib/resources";
 

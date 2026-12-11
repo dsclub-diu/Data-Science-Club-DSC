@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getSession } from "@/lib/auth";
-import { visibleRoutes } from "@/lib/permissions";
+import { hasDashboard, visibleRoutes } from "@/lib/permissions";
 import { SignInButton } from "@/components/sign-in-button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "@/components/user-menu";
@@ -9,11 +9,14 @@ const LINKS = [
   { href: "/committee", label: "Committee" },
   { href: "/events", label: "Events" },
   { href: "/gallery", label: "Gallery" },
-  { href: "/join", label: "Join" },
 ];
 
 export async function Navbar() {
   const { user, profile, access } = await getSession();
+  // Same public site for everyone; Dashboard users (members incl. pending, role
+  // holders) get "Dashboard" in place of "Join".
+  const dashboard = !!user && hasDashboard(access);
+  const links = [...LINKS, dashboard ? { href: "/dashboard", label: "Dashboard" } : { href: "/join", label: "Join" }];
 
   return (
     // data-navbar: hidden (CSS in globals.css) while the home hero's loader is up.
@@ -25,7 +28,7 @@ export async function Navbar() {
           <span className="text-brand-blue">·DIU</span>
         </Link>
         <ul className="hidden items-center gap-1 text-sm md:flex">
-          {LINKS.map((l) => (
+          {links.map((l) => (
             <li key={l.href}>
               <Link
                 href={l.href}
@@ -43,7 +46,7 @@ export async function Navbar() {
               name={profile?.full_name ?? user.email ?? "Member"}
               email={user.email ?? ""}
               avatarUrl={profile?.avatar_url ?? null}
-              ecHref={visibleRoutes(access, "ec")[0] ?? null}
+              dashboard={dashboard}
               adminHref={visibleRoutes(access, "admin")[0] ?? null}
             />
           ) : (

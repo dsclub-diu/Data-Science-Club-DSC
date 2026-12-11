@@ -1,4 +1,4 @@
-/** Profile form (shared by /profile and its server action). */
+/** Profile form (shared by /dashboard/profile and its server action). */
 import { z } from "zod";
 import { INTERESTS, normalizeBdPhone, type Interest } from "@/lib/membership";
 

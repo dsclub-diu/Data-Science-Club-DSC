@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { LayoutDashboard, LogOut, ShieldCheck, User, Users } from "lucide-react";
+import { LayoutDashboard, LogOut, ShieldCheck, UserPlus } from "lucide-react";
 import { signOut } from "@/app/auth/actions";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -18,14 +18,15 @@ export function UserMenu({
   name,
   email,
   avatarUrl,
-  ecHref,
+  dashboard,
   adminHref,
 }: {
   name: string;
   email: string;
   avatarUrl: string | null;
-  /** First EC/admin page the user can open, or null to hide the link. */
-  ecHref: string | null;
+  /** Members (incl. pending) and role holders get Dashboard; everyone else gets Join. */
+  dashboard: boolean;
+  /** First admin page the user can open, or null to hide the link. */
   adminHref: string | null;
 }) {
   const initials = name
@@ -51,15 +52,13 @@ export function UserMenu({
           <div className="truncate text-xs font-normal text-muted-foreground">{email}</div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem asChild>
-          <Link href="/dashboard"><LayoutDashboard /> Dashboard</Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link href="/profile"><User /> Profile</Link>
-        </DropdownMenuItem>
-        {ecHref && (
+        {dashboard ? (
           <DropdownMenuItem asChild>
-            <Link href={ecHref}><Users /> EC panel</Link>
+            <Link href="/dashboard"><LayoutDashboard /> Dashboard</Link>
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem asChild>
+            <Link href="/join"><UserPlus /> Join the club</Link>
           </DropdownMenuItem>
         )}
         {adminHref && (
@@ -68,11 +67,14 @@ export function UserMenu({
           </DropdownMenuItem>
         )}
         <DropdownMenuSeparator />
-        <form action={signOut}>
-          <DropdownMenuItem asChild>
-            <button type="submit" className="w-full"><LogOut /> Sign out</button>
-          </DropdownMenuItem>
-        </form>
+        <DropdownMenuItem
+          onSelect={async () => {
+            const to = await signOut().catch(() => "/");
+            window.location.assign(to); // full load, so the navbar is rendered without the old session
+          }}
+        >
+          <LogOut /> Sign out
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

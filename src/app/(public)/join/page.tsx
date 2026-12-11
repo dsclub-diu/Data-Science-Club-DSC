@@ -59,7 +59,7 @@ export default async function JoinPage({ searchParams }: { searchParams: Promise
             </p>
             <div className="mt-5 flex flex-wrap gap-2">
               <Button asChild><Link href="/dashboard">Your dashboard <ArrowRight aria-hidden /></Link></Button>
-              <Button asChild variant="outline"><Link href="/id-card">ID card</Link></Button>
+              <Button asChild variant="outline"><Link href="/dashboard/id-card">ID card</Link></Button>
             </div>
           </Status>
         ) : member?.status === "pending" ? (

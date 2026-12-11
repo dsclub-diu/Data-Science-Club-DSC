@@ -6,7 +6,9 @@
     "dev": "next dev --turbopack",
     "build": "next build --turbopack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:db": "node tests/db/migrations.test.mjs",
+    "test:e2e": "node tests/run-e2e.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.13",
@@ -32,6 +34,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@eslint/eslintrc": "^3",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
@@ -42,6 +45,7 @@
     "@types/three": "^0.160.0",
     "eslint": "^9",
     "eslint-config-next": "15.5.29",
+    "puppeteer-core": "^26.1.0",
     "supabase": "^3.6.0",
     "tailwindcss": "^4",
     "typescript": "^5"

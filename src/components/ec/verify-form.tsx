@@ -1,10 +1,10 @@
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-/** Plain GET form: works without JS; /ec/verify?code=… redirects to /ec/verify/<code>. */
+/** Plain GET form: works without JS; /dashboard/verify?code=… redirects to /dashboard/verify/<code>. */
 export function VerifyForm({ defaultValue = "" }: { defaultValue?: string }) {
   return (
-    <form action="/ec/verify" method="get" className="flex flex-col gap-2 sm:flex-row" role="search">
+    <form action="/dashboard/verify" method="get" className="flex flex-col gap-2 sm:flex-row" role="search">
       <label htmlFor="verify-code" className="sr-only">Verification code</label>
       <input
         id="verify-code"

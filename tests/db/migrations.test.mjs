@@ -1,0 +1,720 @@
+import { PGlite } from "@electric-sql/pglite";
+import { readFileSync, readdirSync } from "node:fs";
+// Usage: node tests/db/migrations.test.mjs [migrations dir]   (npm run test:db)
+// Applies every migration to an in-memory PGlite with a stub Supabase auth/storage/vault/pg_net,
+// then checks RLS, triggers and functions as different users.
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+const dir = process.argv[2] ?? resolve(dirname(fileURLToPath(import.meta.url)), "../../supabase/migrations");
+const db = new PGlite();
+// Minimal Supabase auth stand-in
+await db.exec(`
+create role anon; create role authenticated; create role service_role;
+create schema auth; grant usage on schema auth to anon, authenticated, service_role;
+create table auth.users (id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb default '{}');
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+grant execute on function auth.uid() to anon, authenticated, service_role;
+grant usage on schema public to anon, authenticated, service_role;
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+-- Minimal Supabase storage stand-in
+create schema storage; grant usage on schema storage to anon, authenticated, service_role;
+create table storage.buckets (id text primary key, name text not null, public boolean default false, file_size_limit bigint, allowed_mime_types text[]);
+create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets(id), name text, owner uuid default auth.uid());
+alter table storage.objects enable row level security;
+grant select, insert, update, delete on storage.objects to anon, authenticated;
+`);
+// Minimal Vault + pg_net stand-ins (migration 016)
+await db.exec(`
+create schema vault; create table vault.decrypted_secrets (name text primary key, decrypted_secret text);
+create schema net; create table net.calls (id bigserial primary key, url text, body jsonb, headers jsonb, timeout_milliseconds int);
+create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000)
+returns bigint language sql as $$ insert into net.calls (url, body, headers, timeout_milliseconds) values (url, body, headers, timeout_milliseconds) returning id $$;
+`);
+// Migrations that drop old tables are applied last, after the tests that cover those tables.
+const LATE = /drop_membership_applications/;
+for (const f of readdirSync(dir).sort().filter((f) => !LATE.test(f))) { await db.exec(readFileSync(`${dir}/${f}`, "utf8")); console.log("applied", f); }
+
+const q = async (sql, params) => (await db.query(sql, params)).rows;
+let pass = 0, fail = 0;
+const ok = (name, cond) => { if (cond) pass++; else fail++; console.log(cond ? "PASS" : "FAIL", name); };
+const throws = async (name, fn, re) => { try { await fn(); ok(name + " (expected error)", false); } catch (e) { ok(`${name} -> ${e.message}`, !re || re.test(e.message)); } };
+const as = async (uid, fn) => {
+  await db.exec(`set role ${uid ? "authenticated" : "anon"}`);
+  await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [uid ?? ""]);
+  try { return await fn(); } finally { await db.exec("reset role"); await db.query(`select set_config('request.jwt.claim.sub','',false)`); }
+};
+
+const users = {};
+for (const n of ["alice","bob","carol","dave","erin","sam"])
+  users[n] = (await q(`insert into auth.users (email, raw_user_meta_data) values ($1, $2) returning id`, [`${n}@x.test`, { full_name: n }]))[0].id;
+const { alice: a, bob: b, carol: c, dave: d, erin: e, sam } = users;
+const pos = Object.fromEntries((await q(`select name, id from positions`)).map(r => [r.name, r.id]));
+const term = (m, p, extra = "") => q(`insert into committee_terms (member_id, position_id, term_label${extra ? ", start_date, end_date" : ""}) values ($1,$2,'2026-27'${extra}) returning id`, [m, pos[p]]);
+const permsOf = async (name) => (await q(`select array_agg(permission_key order by permission_key) k from position_permissions pp join positions p on p.id=pp.position_id where p.name=$1`, [name]))[0].k ?? [];
+
+// --- Seed shape
+const expected = {
+  1: ["President"], 2: ["Vice President"], 3: ["General Secretary","Treasurer"], 4: ["Joint Secretary"],
+  5: ["International Relations Secretary","Student Welfare Secretary","Women Student Welfare Secretary","Office & Organization Secretary","AI & Automation Secretary","Public Relations Secretary","Cultural Secretary"],
+  6: ["Development Secretary","Program & Organizing Secretary","HR Secretary","Creative Designer Secretary","Research Secretary","Industrial Secretary","Media & Press Secretary","Sports Secretary"],
+};
+const rows = await q(`select name, tier, max_holders from positions order by sort_order`);
+ok("exactly 20 positions", rows.length === 20);
+ok("names + tiers match spec", Object.entries(expected).every(([t, names]) => names.every(n => rows.find(r => r.name === n)?.tier === +t)));
+ok("max_holders: President=1, all others NULL", rows.every(r => r.name === "President" ? r.max_holders === 1 : r.max_holders === null));
+ok("Treasurer equal_to General Secretary", (await q(`select e.name from positions p join positions e on e.id=p.equal_to_position_id where p.name='Treasurer'`))[0]?.name === "General Secretary");
+ok("only Treasurer has equal_to", (await q(`select count(*)::int n from positions where equal_to_position_id is not null`))[0].n === 1);
+ok("17 permissions", (await q(`select count(*)::int n from permissions`))[0].n === 17);
+const ALL_BUT_PM = ["announcements.moderate","announcements.post","audit.view","committee.manage","events.manage","gallery.manage","groups.create","groups.manage","members.approve","members.edit","members.export","members.view","messages.send_all","messages.send_segment","resources.moderate","resources.post"];
+const S = (...k) => k.sort();
+const spec = {
+  "President": ALL_BUT_PM, "Vice President": ALL_BUT_PM, "General Secretary": ALL_BUT_PM,
+  "Joint Secretary": S("members.view","members.approve","announcements.post","messages.send_segment","resources.post","events.manage","gallery.manage"),
+  "Office & Organization Secretary": S("members.view","members.approve","announcements.post","messages.send_segment","resources.post","events.manage","gallery.manage"),
+  "HR Secretary": S("members.view","members.approve","announcements.post","messages.send_segment","resources.post","events.manage","gallery.manage"),
+  "Treasurer": S("members.view","members.export","announcements.post","resources.post"),
+  "Public Relations Secretary": S("announcements.post","announcements.moderate","messages.send_segment","resources.post"),
+  "Media & Press Secretary": S("announcements.post","announcements.moderate","messages.send_segment","resources.post","gallery.manage"),
+  "Development Secretary": S("resources.post","resources.moderate","groups.create","groups.manage","announcements.post"),
+  "AI & Automation Secretary": S("resources.post","resources.moderate","groups.create","groups.manage","announcements.post"),
+  "Research Secretary": S("resources.post","resources.moderate","groups.create","groups.manage","announcements.post"),
+  "Program & Organizing Secretary": S("announcements.post","events.manage","gallery.manage","messages.send_segment","resources.post"),
+  "Cultural Secretary": S("announcements.post","events.manage","gallery.manage","messages.send_segment","resources.post"),
+  "Sports Secretary": S("announcements.post","events.manage","gallery.manage","messages.send_segment","resources.post"),
+  "International Relations Secretary": S("announcements.post","resources.post","messages.send_segment"),
+  "Industrial Secretary": S("announcements.post","resources.post","messages.send_segment"),
+  "Student Welfare Secretary": S("members.view","announcements.post","messages.send_segment","resources.post"),
+  "Women Student Welfare Secretary": S("members.view","announcements.post","messages.send_segment","resources.post"),
+  "Creative Designer Secretary": S("announcements.post","gallery.manage","resources.post"),
+};
+for (const [name, keys] of Object.entries(spec)) {
+  const got = await permsOf(name);
+  ok(`perms: ${name} (${got.length})`, JSON.stringify(got) === JSON.stringify(keys));
+}
+ok("nobody seeded with positions.manage", (await q(`select count(*)::int n from position_permissions where permission_key='positions.manage'`))[0].n === 0);
+ok("profile auto-created w/ name", (await q(`select full_name from profiles where id=$1`, [a]))[0].full_name === "alice");
+ok("role column dropped", (await q(`select 1 from information_schema.columns where table_name='profiles' and column_name='role'`)).length === 0);
+
+// --- Holder limits (as service role / superuser)
+await term(a, "President");
+await throws("second active President blocked", () => term(b, "President"), /already has 1/);
+await term(b, "President", ",'2024-01-01','2024-12-31'");
+ok("past (non-overlapping) President term allowed", true);
+await throws("future overlapping President blocked", () => term(c, "President", ",'2027-06-01',null"), /already has/);
+await throws("President max_holders can't be raised", () => q(`update positions set max_holders=2 where name='President'`), /president_single_holder/);
+await term(c, "General Secretary"); await term(sam, "General Secretary");
+ok("two General Secretaries allowed (unlimited)", true);
+
+// --- has_permission
+const has = (u, k) => as(u, async () => (await q(`select has_permission($1) v`, [k]))[0].v);
+ok("President has committee.manage", await has(a, "committee.manage"));
+ok("President lacks positions.manage", !(await has(a, "positions.manage")));
+ok("past President has nothing", !(await has(b, "members.view")));
+ok("anon has nothing", !(await has(null, "members.view")));
+ok("my_access for President lists 16", (await as(a, async () => (await q(`select my_access() v`))[0].v)).permissions.length === 16);
+
+// --- Profiles RLS
+ok("bob sees only own profile", await as(b, async () => (await q(`select id from profiles`)).length === 1));
+ok("alice (members.view) sees all", await as(a, async () => (await q(`select id from profiles`)).length === 6));
+await throws("bob can't make himself super admin", () => as(b, () => q(`update profiles set is_super_admin=true where id=$1`, [b])), /permission denied/);
+ok("bob can edit own name", await as(b, async () => (await q(`update profiles set full_name='Bobby' where id=$1 returning id`, [b])).length === 1));
+ok("bob can't edit carol", await as(b, async () => (await q(`update profiles set full_name='x' where id=$1 returning id`, [c])).length === 0));
+
+// --- Anti-escalation: carol = General Secretary (committee.manage)
+const asC = (sql, p) => as(c, () => q(sql, p));
+ok("GS can assign Treasurer to dave", (await asC(`insert into committee_terms (member_id, position_id, term_label) values ($1,$2,'2026-27') returning id`, [d, pos.Treasurer])).length === 1);
+await throws("GS can't assign herself", () => asC(`insert into committee_terms (member_id, position_id, term_label) values ($1,$2,'x')`, [c, pos["Sports Secretary"]]), /row-level security/);
+await throws("GS can't assign Vice President (tier 2)", () => asC(`insert into committee_terms (member_id, position_id, term_label) values ($1,$2,'x')`, [e, pos["Vice President"]]), /row-level security/);
+await throws("GS can't assign President (tier 1)", () => asC(`insert into committee_terms (member_id, position_id, term_label, start_date, end_date) values ($1,$2,'x','2020-01-01','2020-12-31')`, [e, pos.President]), /row-level security/);
+ok("GS can't edit her own term", (await asC(`update committee_terms set end_date=null, term_label='mine' where member_id=$1 returning id`, [c])).length === 0);
+ok("GS can't end/edit President's term", (await asC(`update committee_terms set end_date=current_date where position_id=$1 returning id`, [pos.President])).length === 0);
+ok("GS can't delete President's term", (await asC(`delete from committee_terms where position_id=$1 returning id`, [pos.President])).length === 0);
+await throws("GS can't move dave's term onto herself", () => asC(`update committee_terms set member_id=$1 where member_id=$2`, [c, d]), /row-level security/);
+await throws("GS can't promote dave's term to VP", () => asC(`update committee_terms set position_id=$1 where member_id=$2`, [pos["Vice President"], d]), /row-level security/);
+ok("GS can edit dave's Treasurer term", (await asC(`update committee_terms set term_label='2026-27b' where member_id=$1 returning id`, [d])).length === 1);
+await throws("GS can't grant permissions to positions", () => asC(`insert into position_permissions values ($1,'positions.manage')`, [pos["General Secretary"]]), /row-level security/);
+await throws("dave (Treasurer) can't assign terms", () => as(d, () => q(`insert into committee_terms (member_id, position_id, term_label) values ($1,$2,'x')`, [e, pos["Sports Secretary"]])), /row-level security/);
+
+// --- Super admin (sam is also GS)
+await q(`update profiles set is_super_admin=true where id=$1`, [sam]);
+const asS = (sql, p) => as(sam, () => q(sql, p));
+ok("SA can assign VP", (await asS(`insert into committee_terms (member_id, position_id, term_label) values ($1,$2,'2026-27') returning id`, [e, pos["Vice President"]])).length === 1);
+ok("SA can assign self", (await asS(`insert into committee_terms (member_id, position_id, term_label) values ($1,$2,'2026-27') returning id`, [sam, pos["Sports Secretary"]])).length === 1);
+ok("SA can edit position_permissions", (await asS(`insert into position_permissions values ($1,'positions.manage') returning position_id`, [pos["Vice President"]])).length === 1);
+ok("SA can delete position_permissions", (await asS(`delete from position_permissions where position_id=$1 and permission_key='positions.manage' returning position_id`, [pos["Vice President"]])).length === 1);
+
+// positions.manage holder (non-SA) can't touch tier 1-2 positions
+await q(`insert into position_permissions values ($1,'positions.manage')`, [pos.Treasurer]);
+ok("positions.manage can edit tier-6 position", (await as(d, () => q(`update positions set sort_order=201 where name='Sports Secretary' returning id`))).length === 1);
+ok("positions.manage can't edit President", (await as(d, () => q(`update positions set active=false where name='President' returning id`))).length === 0);
+await throws("positions.manage can't promote a position to tier 2", () => as(d, () => q(`update positions set tier=2 where name='Treasurer'`)), /row-level security/);
+await throws("positions.manage can't edit position_permissions", () => as(d, () => q(`insert into position_permissions values ($1,'audit.view')`, [pos.Treasurer])), /row-level security/);
+await q(`delete from position_permissions where position_id=$1 and permission_key='positions.manage'`, [pos.Treasurer]);
+
+// --- Public reads
+ok("anon sees 20 active positions", await as(null, async () => (await q(`select id from positions`)).length === 20));
+ok("anon sees only current terms", await as(null, async () => (await q(`select id from committee_terms where end_date is not null and end_date < current_date`)).length === 0));
+await throws("anon can't read profiles", () => as(null, () => q(`select * from profiles`)), /permission denied/);
+
+// --- Audit log
+const logs = await asS(`select action from audit_log`);
+ok(`audit captured changes (${logs.length})`, logs.some(l => l.action === "committee_terms.insert") && logs.some(l => l.action === "profiles.update") && logs.some(l => l.action === "position_permissions.delete"));
+ok("bob can't read audit log", await as(b, async () => (await q(`select * from audit_log`)).length === 0));
+await throws("audit_log update blocked (even superuser)", () => q(`update audit_log set action='x'`), /append-only/);
+await throws("audit_log delete blocked (even superuser)", () => q(`delete from audit_log`), /append-only/);
+await throws("audit_log direct insert blocked for users", () => asS(`insert into audit_log (action) values ('fake')`), /permission denied/);
+await throws("log_audit not callable by users", () => asS(`select log_audit('fake')`), /permission denied/);
+
+// --- current_committee() (migration 003)
+await q(`update profiles set department='CSE', batch='61', phone='01700000000', student_id='S-1' where id=$1`, [a]);
+const cc = await as(null, () => q(`select * from current_committee()`));
+ok(`anon can call current_committee (${cc.length} rows)`, cc.length > 0);
+ok("current President listed with dept/batch", cc.some(r => r.position_name === "President" && r.full_name === "alice" && r.department === "CSE" && r.batch === "61"));
+ok("past President (bob) not listed", !cc.some(r => r.position_name === "President" && r.full_name === "Bobby"));
+ok("no private data exposed by default (email/phone null unless opted in; no student_id/member_id/super-admin)", cc.every(r => r.email === null && r.phone === null && r.linkedin === null && !("student_id" in r) && !("member_id" in r) && !("is_super_admin" in r)));
+ok("ordered by tier then sort_order", cc.every((r, i) => i === 0 || cc[i-1].tier < r.tier || (cc[i-1].tier === r.tier && cc[i-1].sort_order <= r.sort_order)));
+ok("signed-in non-member sees same list", (await as(b, () => q(`select count(*)::int n from current_committee()`)))[0].n === cc.length);
+await q(`update positions set active=false where name='Sports Secretary'`);
+ok("inactive position hidden from committee", !(await as(null, () => q(`select position_name from current_committee()`))).some(r => r.position_name === "Sports Secretary"));
+await q(`update positions set active=true where name='Sports Secretary'`);
+
+// --- events (migration 004); alice = President (has events.manage), bob = no position
+const ev = (slug, status, startOffsetDays, extra = {}) => ({
+  slug, title: `Event ${slug}`, status,
+  starts_at: new Date(Date.now() + startOffsetDays * 864e5).toISOString(),
+  ends_at: new Date(Date.now() + startOffsetDays * 864e5 + 2 * 36e5).toISOString(), ...extra });
+const insEv = (u, e) => as(u, () => q(`insert into events (slug,title,status,starts_at,ends_at,registration_url) values ($1,$2,$3,$4,$5,$6) returning id, created_by`,
+  [e.slug, e.title, e.status, e.starts_at, e.ends_at, e.registration_url ?? null]));
+const created = await insEv(a, ev("intro-to-pandas", "published", 3));
+ok("manager can create event; created_by = auth.uid()", created.length === 1 && created[0].created_by === a);
+await insEv(a, ev("kaggle-night", "draft", 5));
+await insEv(a, ev("old-meetup", "published", -30));
+await insEv(a, ev("rained-out", "cancelled", 1));
+await throws("non-manager can't create event", () => insEv(b, ev("hack", "published", 1)), /row-level security/);
+await throws("bad slug rejected", () => insEv(a, ev("Bad Slug!", "draft", 1)), /check/);
+await throws("javascript: URL rejected", () => insEv(a, ev("x-url", "draft", 1, { registration_url: "javascript:alert(1)" })), /check/);
+await throws("ends before start rejected", () => as(a, () => q(`insert into events (slug,title,starts_at,ends_at) values ('backwards','B',now(),now()-interval '1 hour')`)), /check/);
+await throws("created_by not client-writable", () => as(a, () => q(`insert into events (slug,title,starts_at,ends_at,created_by) values ('spoof','S',now(),now(),$1)`, [b])), /permission denied/);
+const anonEv = (await as(null, () => q(`select slug from events order by slug`))).map(r => r.slug);
+ok(`anon sees published + cancelled, not drafts (${anonEv})`, anonEv.join() === "intro-to-pandas,old-meetup,rained-out");
+ok("non-manager sees no drafts either", !(await as(b, () => q(`select slug from events`))).some(r => r.slug === "kaggle-night"));
+ok("manager sees drafts", (await as(a, () => q(`select slug from events`))).some(r => r.slug === "kaggle-night"));
+ok("non-manager can't update", (await as(b, () => q(`update events set title='x' returning id`))).length === 0);
+ok("non-manager can't delete", (await as(b, () => q(`delete from events returning id`))).length === 0);
+ok("manager can publish draft", (await as(a, () => q(`update events set status='published' where slug='kaggle-night' returning id`))).length === 1);
+ok("event changes audited", (await q(`select count(*)::int n from audit_log where action like 'events.%'`))[0].n >= 5);
+
+// --- gallery (migration 005); alice = President (gallery.manage), bob = none, erin = Media & Press
+await term(e, "Media & Press Secretary");
+ok("Media & Press has gallery.manage", await has(e, "gallery.manage"));
+ok("Treasurer lacks gallery.manage", !(await has(d, "gallery.manage")));
+const insAlbum = (u, slug, status, eventSlug = null) => as(u, () => q(
+  `insert into gallery_albums (slug, title, status, taken_on, event_id) values ($1, $2, $3, '2026-11-01', (select id from events where slug=$4)) returning id, created_by`,
+  [slug, `Album ${slug}`, status, eventSlug]));
+const pub = await insAlbum(e, "orientation", "published", "old-meetup");
+ok("Media & Press can create album; created_by = auth.uid()", pub[0].created_by === e);
+const draftAlbum = (await insAlbum(a, "secret-draft", "draft"))[0].id;
+const linkedToDraftEvent = (await insAlbum(a, "linked-draft-event", "published"))[0].id;
+await q(`update gallery_albums set event_id=(select id from events where slug='kaggle-night') where id=$1`, [linkedToDraftEvent]);
+await q(`update events set status='draft' where slug='kaggle-night'`);
+await throws("non-manager can't create album", () => insAlbum(b, "nope", "published"), /row-level security/);
+await throws("album bad slug rejected", () => insAlbum(a, "Bad Slug", "draft"), /check/);
+const insPhoto = (u, album, url, extra = {}) => as(u, () => q(
+  `insert into gallery_photos (album_id, image_url, alt, sort_order, width, height) values ($1,$2,$3,$4,$5,$6) returning id`,
+  [album, url, extra.alt ?? "Students at a workshop", extra.sort ?? 0, extra.w ?? null, extra.h ?? null]));
+await insPhoto(e, pub[0].id, "https://img.test/2.jpg", { sort: 2, w: 800, h: 600 });
+await insPhoto(e, pub[0].id, "https://img.test/1.jpg", { sort: 1, w: 600, h: 900 });
+await insPhoto(a, draftAlbum, "https://img.test/secret.jpg");
+await throws("non-manager can't add photo", () => insPhoto(b, pub[0].id, "https://img.test/x.jpg"), /row-level security/);
+await throws("photo javascript: URL rejected", () => insPhoto(a, pub[0].id, "javascript:alert(1)"), /check/);
+await throws("photo blank alt rejected", () => insPhoto(a, pub[0].id, "https://img.test/x.jpg", { alt: "  " }), /check/);
+await throws("photo width without height rejected", () => as(a, () => q(`insert into gallery_photos (album_id,image_url,alt,width) values ($1,'https://img.test/x.jpg','x',100)`, [pub[0].id])), /check/);
+await throws("photo created_by not client-writable", () => as(a, () => q(`insert into gallery_photos (album_id,image_url,alt,created_by) values ($1,'https://img.test/x.jpg','x',$2)`, [pub[0].id, b])), /permission denied/);
+const anonAlbums = (await as(null, () => q(`select slug from gallery_albums order by slug`))).map(r => r.slug);
+ok(`anon sees only published albums (${anonAlbums})`, anonAlbums.join() === "linked-draft-event,orientation");
+ok("anon can't see photos of draft album", (await as(null, () => q(`select image_url from gallery_photos`))).every(r => r.image_url !== "https://img.test/secret.jpg"));
+ok("anon sees published album photos", (await as(null, () => q(`select id from gallery_photos`))).length === 2);
+ok("manager sees draft album photos", (await as(e, () => q(`select id from gallery_photos`))).length === 3);
+const cards = await as(null, () => q(`select * from gallery_album_cards order by slug`));
+const oc = cards.find(r => r.slug === "orientation");
+ok("cards: cover is lowest sort_order photo", oc?.cover_url === "https://img.test/1.jpg" && oc.cover_width === 600 && oc.cover_height === 900);
+ok("cards: photo_count respects RLS", oc?.photo_count === 2);
+ok("cards: public event linked", oc?.event_slug === "old-meetup" && oc?.event_title === "Event old-meetup");
+ok("cards: draft event not exposed", cards.find(r => r.slug === "linked-draft-event")?.event_slug === null);
+ok("cards: draft album hidden from anon (view is security invoker)", !cards.some(r => r.slug === "secret-draft"));
+ok("cards: manager sees draft album card", (await as(e, () => q(`select slug from gallery_album_cards`))).some(r => r.slug === "secret-draft"));
+ok("non-manager can't update album", (await as(b, () => q(`update gallery_albums set title='x' returning id`))).length === 0);
+ok("non-manager can't delete photo", (await as(b, () => q(`delete from gallery_photos returning id`))).length === 0);
+ok("gallery changes audited", (await q(`select count(*)::int n from audit_log where action like 'gallery_%'`))[0].n >= 5);
+// storage bucket
+const bucket = (await q(`select * from storage.buckets where id='gallery'`))[0];
+ok("gallery bucket public, 10MB, images only", bucket?.public === true && +bucket.file_size_limit === 10485760 && bucket.allowed_mime_types.includes("image/webp") && !bucket.allowed_mime_types.includes("image/svg+xml"));
+ok("manager can upload to gallery bucket", (await as(e, () => q(`insert into storage.objects (bucket_id, name) values ('gallery','a/1.jpg') returning id`))).length === 1);
+await throws("non-manager can't upload to gallery bucket", () => as(b, () => q(`insert into storage.objects (bucket_id, name) values ('gallery','a/2.jpg')`)), /row-level security/);
+await throws("anon can't upload", () => as(null, () => q(`insert into storage.objects (bucket_id, name) values ('gallery','a/3.jpg')`)), /row-level security/);
+ok("non-manager can't delete uploads", (await as(b, () => q(`delete from storage.objects where bucket_id='gallery' returning id`))).length === 0);
+await q(`delete from gallery_albums where slug='orientation'`);
+ok("deleting album cascades photos", (await q(`select count(*)::int n from gallery_photos where image_url like 'https://img.test/%.jpg' and image_url <> 'https://img.test/secret.jpg'`))[0].n === 0);
+
+// --- membership (migration 006). bob: no position; dave: Treasurer (members.view only);
+// carol: General Secretary (members.approve); erin: Media & Press.
+const apply = (u, extra = {}) => as(u, () => q(
+  `insert into membership_applications (motivation, interests, accepted_rules) values ($1, $2, $3) returning id, member_id, status`,
+  [extra.motivation ?? "I want to learn machine learning with friends.", extra.interests ?? ["machine-learning", "nlp"], extra.accepted ?? true]));
+const users2 = {};
+for (const n of ["fay", "gus", "hal"]) users2[n] = (await q(`insert into auth.users (email, raw_user_meta_data) values ($1, $2) returning id`, [`${n}@x.test`, { full_name: n }]))[0].id;
+const { fay, gus, hal } = users2;
+const appF = (await apply(fay))[0];
+ok("anyone signed in can apply; member_id = self, pending", appF.member_id === fay && appF.status === "pending");
+await throws("second open application blocked", () => apply(fay), /duplicate key|one_open/);
+await throws("anon can't apply", () => apply(null), /permission denied/);
+await throws("can't apply for someone else", () => as(gus, () => q(`insert into membership_applications (member_id, motivation, accepted_rules) values ($1,'hello there friends',true)`, [fay])), /permission denied/);
+await throws("can't self-approve on insert (status not writable)", () => as(gus, () => q(`insert into membership_applications (motivation, accepted_rules, status) values ('hello there friends',true,'approved')`)), /permission denied/);
+await throws("rules must be accepted", () => apply(gus, { accepted: false }), /check/);
+await throws("motivation too short", () => apply(gus, { motivation: "hi" }), /check/);
+await throws("unknown interest rejected", () => apply(gus, { interests: ["crypto"] }), /check/);
+ok("applicant sees own application", (await as(fay, () => q(`select id from membership_applications`))).length === 1);
+ok("others (no permission) see none", (await as(gus, () => q(`select id from membership_applications`))).length === 0);
+ok("members.view (Treasurer) can see queue", (await as(d, () => q(`select id from membership_applications`))).length >= 1);
+await throws("applicant can't approve own", () => as(fay, () => q(`update membership_applications set status='approved' where member_id=$1`, [fay])), /only withdraw/);
+await throws("applicant can't edit motivation", () => as(fay, () => q(`update membership_applications set status='withdrawn', motivation='changed text here ok'`)), /permission denied/);
+ok("members.view (no approve) can't review", (await as(d, () => q(`update membership_applications set status='approved' where member_id=$1 returning id`, [fay]))).length === 0);
+ok("non-reviewer can't touch others' application", (await as(gus, () => q(`update membership_applications set status='withdrawn' where member_id=$1 returning id`, [fay]))).length === 0);
+// carol (GS, members.approve) approves fay
+const appr = await as(c, () => q(`update membership_applications set status='approved', review_note='Welcome!' where member_id=$1 returning reviewed_by, reviewed_at`, [fay]));
+ok("reviewer approves; reviewed_by/at stamped", appr.length === 1 && appr[0].reviewed_by === c && appr[0].reviewed_at);
+ok("approval sets member_since", (await q(`select member_since from profiles where id=$1`, [fay]))[0].member_since !== null);
+await throws("approved can't be re-reviewed", () => as(c, () => q(`update membership_applications set status='rejected' where member_id=$1`, [fay])), /Only pending/);
+await throws("member can't apply again", () => apply(fay), /row-level security|duplicate key/);
+await throws("member_since not client-writable", () => as(gus, () => q(`update profiles set member_since=current_date where id=$1`, [gus])), /permission denied/);
+// reviewer can't review own application
+await apply(c);
+await throws("reviewer self-approval also blocked by trigger", () => as(c, () => q(`update membership_applications set status='approved' where member_id=$1`, [c])), /only withdraw/);
+// reject, then re-apply; withdraw, then re-apply
+await apply(gus);
+await as(c, () => q(`update membership_applications set status='rejected', review_note='Please add your student ID' where member_id=$1`, [gus]));
+ok("rejected applicant can re-apply", (await apply(gus)).length === 1);
+ok("applicant can withdraw pending", (await as(gus, () => q(`update membership_applications set status='withdrawn' where member_id=$1 and status='pending' returning id`, [gus]))).length === 1);
+await throws("withdrawn can't be reopened", () => as(gus, () => q(`update membership_applications set status='pending' where member_id=$1 and status='withdrawn'`, [gus])), /only withdraw/);
+ok("withdrawn applicant can re-apply", (await apply(gus)).length === 1);
+await throws("reviewer can't approve withdrawn", () => as(c, () => q(`update membership_applications set status='approved' where member_id=$1 and status='withdrawn'`, [gus])), /Only pending/);
+ok("no one can delete applications", (await as(c, () => q(`delete from membership_applications returning id`).catch(() => []))).length === 0);
+ok("application changes audited", (await q(`select count(*)::int n from audit_log where action like 'membership_applications.%'`))[0].n >= 8);
+ok("hal untouched (sanity)", !(await q(`select member_since from profiles where id=$1`, [hal]))[0].member_since);
+
+// --- members (migration 007). carol = GS (approve/edit/view), bob = nobody.
+const mk = {};
+for (const n of ["m1", "m2", "m3", "m4"]) mk[n] = (await q(`insert into auth.users (email, raw_user_meta_data) values ($1, $2) returning id`, [`${n}@x.test`, { full_name: n }]))[0].id;
+const nextMonth = (k) => { const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + k); return d.toISOString().slice(0, 10); };
+const applyM = (u, o = {}) => as(u, () => q(
+  `insert into members (student_id, department, batch, expected_graduation, university_email, bkash_number, bkash_trxid, fee_amount, interests)
+   values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id, status, verify_code, member_code`,
+  [o.sid ?? `221-15-${Math.floor(1000 + Math.random() * 8999)}`, "CSE", "61", o.grad ?? nextMonth(24), o.email ?? "x@diu.edu.bd",
+   o.bkash ?? "01712345678", o.trx ?? "ABC12345XY", o.fee ?? 205, o.interests ?? ["nlp"]]));
+const s1 = (await applyM(mk.m1, { trx: "TRX0000001" }))[0];
+ok("applicant inserts own row as pending; verify_code generated", s1.id === mk.m1 && s1.status === "pending" && /^[A-Z0-9]{16}$/.test(s1.verify_code) && s1.member_code === null);
+await throws("second row for same profile blocked", () => applyM(mk.m1, { sid: "221-15-0101" }), /duplicate key/);
+await throws("non-DIU email rejected", () => applyM(mk.m2, { email: "x@gmail.com" }), /check/);
+await throws("bad bKash number rejected", () => applyM(mk.m2, { bkash: "0123" }), /check/);
+await throws("lowercase/short TrxID rejected", () => applyM(mk.m2, { trx: "abc" }), /check/);
+await throws("graduation not first of month rejected", () => applyM(mk.m2, { grad: "2027-05-15" }), /check/);
+await throws("can't insert status/member_code", () => as(mk.m2, () => q(`insert into members (student_id, department, batch, expected_graduation, university_email, bkash_number, bkash_trxid, fee_amount, status) values ('221-15-7777','CSE','61','2028-01-01','a@diu.edu.bd','01712345678','ZZZ1234567',205,'active')`)), /permission denied/);
+await throws("anon can't apply", () => applyM(null), /permission denied/);
+await applyM(mk.m2, { trx: "TRX0000001", fee: 100 });         // duplicate TrxID + short payment
+await applyM(mk.m3, { trx: "TRX0000003", grad: nextMonth(-2) }); // already graduated -> alumni on approval
+ok("applicant sees only own row", (await as(mk.m1, () => q(`select id from members`))).length === 1);
+ok("non-member sees nothing", (await as(b, () => q(`select id from members`))).length === 0);
+ok("members.view sees all", (await as(c, () => q(`select id from members`))).length >= 3);
+const flags = Object.fromEntries((await as(c, () => q(`select * from member_flags()`))).map(r => [r.id, r]));
+ok("flags: duplicate TrxID on both", flags[mk.m1].duplicate_trxid && flags[mk.m2].duplicate_trxid && !flags[mk.m3].duplicate_trxid);
+ok("flags: short payment", flags[mk.m2].short_payment && !flags[mk.m1].short_payment);
+ok("flags: nothing for non-reviewers", (await as(b, () => q(`select * from member_flags()`))).length === 0);
+await throws("can't approve before payment verified", () => as(c, () => q(`select approve_member($1)`, [mk.m1])), /Verify the payment/);
+await throws("non-reviewer can't verify", () => as(b, () => q(`select verify_payment($1)`, [mk.m1])), /Not allowed/);
+await as(c, () => q(`select verify_payment($1)`, [mk.m1]));
+ok("verify_payment records who", (await q(`select payment_verified_by from members where id=$1`, [mk.m1]))[0].payment_verified_by === c);
+// applicant changes TrxID after verification -> verification cleared
+await as(mk.m1, () => q(`update members set bkash_trxid='TRX0000099' where id=$1`, [mk.m1]));
+ok("changing payment details clears verification", (await q(`select payment_verified_at from members where id=$1`, [mk.m1]))[0].payment_verified_at === null);
+await as(c, () => q(`select verify_payment($1)`, [mk.m1]));
+const code1 = (await as(c, () => q(`select approve_member($1) as c`, [mk.m1])))[0].c;
+const yr = new Date().toLocaleString("en-CA", { timeZone: "Asia/Dhaka" }).slice(0, 4);
+ok(`approve assigns member code (${code1})`, code1 === `DSC-${yr}-0001`);
+const r1 = (await q(`select status, approved_by from members where id=$1`, [mk.m1]))[0];
+ok("approved -> active, approved_by stamped", r1.status === "active" && r1.approved_by === c);
+ok("approval sets profiles.member_since", (await q(`select member_since from profiles where id=$1`, [mk.m1]))[0].member_since !== null);
+await throws("approved member can't edit application fields", () => as(mk.m1, () => q(`update members set department='EEE' where id=$1`, [mk.m1])), /only be changed while/);
+ok("approved member can edit phone/interests", (await as(mk.m1, () => q(`update members set phone='01811111111', interests='{research}' where id=$1 returning id`, [mk.m1]))).length === 1);
+await throws("member can't edit verify_code/status directly", () => as(mk.m1, () => q(`update members set status='active' where id=$1`, [mk.m1])), /permission denied/);
+await as(c, () => q(`select verify_payment($1)`, [mk.m3]));
+const code3 = (await as(c, () => q(`select approve_member($1) as c`, [mk.m3])))[0].c;
+ok("second code increments; past graduation -> alumni", code3 === `DSC-${yr}-0002` && (await q(`select status from members where id=$1`, [mk.m3]))[0].status === "alumni");
+await throws("reject needs a reason", () => as(c, () => q(`select reject_member($1, '')`, [mk.m2])), /reason/);
+await as(c, () => q(`select reject_member($1, 'TrxID already used')`, [mk.m2]));
+ok("rejected with reason", (await as(mk.m2, () => q(`select status, rejection_reason from members`)))[0].rejection_reason === "TrxID already used");
+await as(mk.m2, () => q(`update members set bkash_trxid='TRX0000002', fee_amount=205 where id=$1`, [mk.m2]));
+const re2 = (await q(`select status, rejection_reason from members where id=$1`, [mk.m2]))[0];
+ok("editing a rejected row re-submits it as pending", re2.status === "pending" && re2.rejection_reason === null);
+// self-actions blocked: carol applies herself
+await applyM(c, { trx: "TRX00000CC" });
+await throws("can't verify own payment", () => as(c, () => q(`select verify_payment($1)`, [c])), /own/);
+await throws("can't approve own", () => as(c, () => q(`select approve_member($1)`, [c])), /own/);
+// suspend / unsuspend / regenerate (members.edit)
+await throws("suspend needs members.edit", () => as(b, () => q(`select suspend_member($1,'spam')`, [mk.m1])), /Not allowed/);
+await as(c, () => q(`select suspend_member($1, 'Code of conduct')`, [mk.m1]));
+ok("suspended", (await q(`select status, suspension_reason from members where id=$1`, [mk.m1]))[0].status === "suspended");
+ok("unsuspend restores active", (await as(c, () => q(`select unsuspend_member($1) s`, [mk.m1])))[0].s === "active");
+const oldCode = (await q(`select verify_code from members where id=$1`, [mk.m1]))[0].verify_code;
+const newCode = (await as(c, () => q(`select regenerate_verify_code($1) c`, [mk.m1])))[0].c;
+ok("regenerate_verify_code changes it", newCode !== oldCode && /^[A-Z0-9]{16}$/.test(newCode));
+ok("member functions audited", (await q(`select count(*)::int n from audit_log where action in ('members.approve','members.verify_payment','members.reject','members.suspend','members.unsuspend','members.regenerate_verify_code')`))[0].n >= 7);
+// nightly refresh
+await q(`update members set expected_graduation=$2 where id=$1`, [mk.m1, nextMonth(-1)]);
+await q(`update members set expected_graduation=$2 where id=$1`, [mk.m3, nextMonth(6)]);
+ok("refresh_alumni_status flips both ways", (await q(`select refresh_alumni_status() n`))[0].n === 2
+  && (await q(`select status from members where id=$1`, [mk.m1]))[0].status === "alumni"
+  && (await q(`select status from members where id=$1`, [mk.m3]))[0].status === "active");
+ok("auto status changes logged", (await q(`select count(*)::int n from audit_log where action='members.auto_status'`))[0].n === 2);
+await throws("clients can't call refresh_alumni_status", () => as(c, () => q(`select refresh_alumni_status()`)), /permission denied/);
+// review_queue / verify_member
+await throws("review_queue needs members.approve", () => as(b, () => q(`select * from review_queue()`)), /Not allowed/);
+const rq = await as(c, () => q(`select * from review_queue()`));
+ok("review_queue lists pending with flags + is_self", rq.length >= 2 && rq.some((r) => r.id === c && r.is_self) && rq.every((r) => typeof r.duplicate_trxid === "boolean"));
+const vcode = (await q(`select verify_code from members where id=$1`, [mk.m3]))[0].verify_code;
+const vm = await as(c, () => q(`select * from verify_member($1)`, [vcode.toLowerCase() + " "]));
+ok("verify_member finds by code (case/space-insensitive), public fields only", vm.length === 1 && vm[0].member_code === code3 && !("student_id" in vm[0]) && !("phone" in vm[0]));
+const pcode = (await q(`select verify_code from members where id=$1`, [mk.m2]))[0].verify_code;
+ok("verify_member: pending codes not found", (await as(c, () => q(`select * from verify_member($1)`, [pcode]))).length === 0);
+await throws("verify_member needs members.view", () => as(b, () => q(`select * from verify_member('X')`)), /Not allowed/);
+// site_settings
+ok("anon reads site_settings", (await as(null, () => q(`select membership_fee, bkash_number from site_settings`)))[0].membership_fee === 205);
+ok("non-admin can't update settings", (await as(b, () => q(`update site_settings set membership_fee=1 returning id`))).length === 0);
+ok("super admin updates settings", (await as(sam, () => q(`update site_settings set membership_fee=210 returning membership_fee`)))[0].membership_fee === 210);
+await q(`update site_settings set membership_fee=205`);
+
+// --- email queue (migration 008)
+await throws("clients can't read email_queue", () => as(c, () => q(`select * from email_queue`)), /permission denied/);
+await throws("clients can't insert email_queue", () => as(sam, () => q(`insert into email_queue (to_address, subject, html) values ('a@b.co','x','y')`)), /permission denied/);
+await throws("clients can't claim", () => as(sam, () => q(`select * from claim_email_batch(10)`)), /permission denied/);
+await q(`insert into email_queue (to_address, subject, html, priority) select 'p'||g||'@x.test', 'bulk '||g, '<p>x</p>', 0 from generate_series(1,5) g`);
+await q(`insert into email_queue (to_address, subject, html, priority) values ('vip@x.test','welcome','<p>w</p>',10)`);
+await q(`insert into email_queue (to_address, subject, html, send_after) values ('later@x.test','later','<p>l</p>', now() + interval '1 hour')`);
+let batch = await q(`select * from claim_email_batch(3)`);
+ok("claim: priority first, limited by daily limit", batch.length === 3 && batch.some((r) => r.to_address === "vip@x.test") && batch.every((r) => r.status === "sending" && r.attempts === 1));
+const batch2 = await q(`select * from claim_email_batch(3)`);
+ok("claim: locked rows skipped; future send_after skipped", batch2.length === 3 && batch2.every((r) => !batch.some((x) => x.id === r.id) && r.to_address !== "later@x.test"));
+await q(`update email_queue set status='pending', locked_at=null, attempts=0`);
+batch = await q(`select * from claim_email_batch(450, 2)`);
+await q(`select finish_email($1)`, [batch[0].id]);
+await q(`select finish_email($1, 'smtp down')`, [batch[1].id]);
+const f1 = (await q(`select status, send_after > now() + interval '4 minutes' as later, last_error from email_queue where id=$1`, [batch[1].id]))[0];
+ok("failure -> pending with backoff", f1.status === "pending" && f1.later && f1.last_error === "smtp down");
+ok("sent counted for today", (await q(`select email_sent_today() n`))[0].n === 1);
+ok("daily limit reached -> empty batch", (await q(`select * from claim_email_batch(1)`)).length === 0);
+await q(`update email_queue set attempts=3, status='sending' where id=$1`, [batch[1].id]);
+await q(`select finish_email($1, 'still down')`, [batch[1].id]);
+ok("third failure is final", (await q(`select status from email_queue where id=$1`, [batch[1].id]))[0].status === "failed");
+await q(`update email_queue set status='sending', locked_at=now() - interval '20 minutes' where to_address='p5@x.test'`);
+ok("stale sending rows are reclaimed", (await q(`select * from claim_email_batch(450)`)).some((r) => r.to_address === "p5@x.test"));
+ok("permission_holder_emails(members.approve) includes GS + super admin, not bob", await (async () => { const e = (await q(`select email from permission_holder_emails('members.approve')`)).map((r) => r.email); return e.includes("carol@x.test") && e.includes("sam@x.test") && !e.includes("bob@x.test"); })());
+await q(`delete from email_queue`);
+// id-cards bucket policy
+await q(`insert into storage.objects (bucket_id, name, owner) values ('id-cards', $1, null), ('id-cards', $2, null)`, [`${mk.m1}/card.png`, `${mk.m3}/card.png`]);
+ok("member reads only own card", (await as(mk.m1, () => q(`select name from storage.objects where bucket_id='id-cards'`))).map((r) => r.name).join() === `${mk.m1}/card.png`);
+ok("members.view reads all cards", (await as(c, () => q(`select name from storage.objects where bucket_id='id-cards'`))).length === 2);
+ok("anon reads no cards", (await as(null, () => q(`select name from storage.objects where bucket_id='id-cards'`))).length === 0);
+await throws("member can't upload a card", () => as(mk.m1, () => q(`insert into storage.objects (bucket_id, name) values ('id-cards', $1)`, [`${mk.m1}/x.png`])), /row-level security/);
+
+// --- visibility toggles (migration 009)
+{
+  const cc = async () => (await as(null, () => q(`select * from current_committee()`)));
+  const row = async (uid) => { const n = (await q(`select full_name from profiles where id=$1`, [uid]))[0].full_name; return (await cc()).find((r) => r.full_name === n); };
+  // carol is GS (current term) and has a members row (applied earlier)
+  await q(`update profiles set department='CSE', batch='60', phone='01711111111' where id=$1`, [c]);
+  let r = await row(c);
+  ok("defaults: department+batch public, email/linkedin/phone hidden", r && r.department && r.batch && r.email === null && r.linkedin === null && r.phone === null);
+  await as(c, () => q(`update profiles set show_department=false, show_email=true, show_phone=true, show_linkedin=true where id=$1`, [c]));
+  await as(c, () => q(`update members set github_linkedin='https://github.com/carol' where id=$1`, [c]));
+  r = await row(c);
+  ok("toggles respected", r.department === null && r.email === "carol@x.test" && r.linkedin === "https://github.com/carol" && r.phone);
+  await throws("can't toggle someone else's", async () => { const n = await as(b, () => q(`update profiles set show_email=true where id=$1 returning id`, [c])); if (!n.length) throw new Error("no rows"); }, /no rows/);
+  await throws("profile phone must be BD mobile", () => as(c, () => q(`update profiles set phone='12345' where id=$1`, [c])), /check/);
+  await throws("can't set email_opt_out for others", async () => { const n = await as(b, () => q(`update profiles set email_opt_out=true where id=$1 returning id`, [c])); if (!n.length) throw new Error("no rows"); }, /no rows/);
+  ok("own opt-out", (await as(c, () => q(`update profiles set email_opt_out=true where id=$1 returning email_opt_out`, [c])))[0].email_opt_out === true);
+  await q(`update profiles set show_department=true, show_email=false, show_phone=false, show_linkedin=false, email_opt_out=false where id=$1`, [c]);
+  // avatars bucket
+  ok("upload own avatar", (await as(b, () => q(`insert into storage.objects (bucket_id, name) values ('avatars', $1) returning name`, [`${b}/a.webp`]))).length === 1);
+  await throws("can't upload into someone else's folder", () => as(b, () => q(`insert into storage.objects (bucket_id, name) values ('avatars', $1)`, [`${c}/a.webp`])), /row-level security/);
+  await throws("anon can't upload", () => as(null, () => q(`insert into storage.objects (bucket_id, name) values ('avatars', 'x/a.webp')`)), /row-level security|permission/);
+  ok("can't delete someone else's avatar", (await as(c, () => q(`delete from storage.objects where bucket_id='avatars' and name=$1 returning name`, [`${b}/a.webp`]))).length === 0);
+}
+
+// --- committee tree (migration 010)
+{
+  await q(`insert into committee_terms (member_id, position_id, term_label, start_date, end_date) select $1, id, '2024-25', '2024-07-01', '2025-06-30' from positions where name='Research Secretary'`, [d]);
+  await q(`insert into committee_terms (member_id, position_id, term_label, start_date, end_date) select $1, id, '2024-25', '2024-07-01', '2025-06-30' from positions where name='Treasurer'`, [e]);
+  const past = await as(null, () => q(`select * from past_committee_terms()`));
+  ok("past terms list 2024-25 (no current terms in it)", past.some((r) => r.term_label === "2024-25" && r.people === 2) && !past.some((r) => r.term_label === "2026-27"));
+  const t = await as(null, () => q(`select * from committee_by_term('2024-25')`));
+  ok("committee_by_term returns that term only", t.length === 2 && t.every((r) => r.term_label === "2024-25"));
+  ok("Treasurer sits on General Secretary's row (row_tier 3), even though GS is vacant in that term",
+     t.find((r) => r.position_name === "Treasurer").row_tier === 3);
+  const cur = await as(null, () => q(`select position_name, row_tier, row_order from current_committee()`));
+  ok("current committee has row placement", cur.every((r) => r.row_tier != null && r.row_order != null));
+  ok("committee_by_term('') -> nothing", (await as(null, () => q(`select * from committee_by_term('')`))).length === 0);
+  await throws("committee_rows is internal", () => as(null, () => q(`select * from committee_rows(null)`)), /permission denied/);
+  ok("past term rows hide private fields by default", t.every((r) => r.email === null && r.phone === null));
+}
+
+// --- admin read models (migration 011)
+{
+  await throws("member_directory needs members.view", () => as(b, () => q(`select * from member_directory()`)), /Not allowed/);
+  const all = await as(c, () => q(`select * from member_directory()`));
+  ok("member_directory lists with total + position", all.length >= 3 && Number(all[0].total) === all.length && all.some((r) => r.position_name === "General Secretary"));
+  const srch = await as(c, () => q(`select * from member_directory(null, $1)`, [code1]));
+  ok("member_directory search by member code", srch.length === 1 && srch[0].member_code === code1);
+  ok("member_directory status filter", (await as(c, () => q(`select * from member_directory('alumni')`))).every((r) => r.status === "alumni"));
+  ok("status counts", (await as(c, () => q(`select * from member_status_counts()`))).length >= 2);
+  await throws("committee_candidates needs committee.manage", () => as(b, () => q(`select * from committee_candidates('bo')`)), /Not allowed/);
+  ok("committee_candidates finds by name", (await as(c, () => q(`select * from committee_candidates('dave')`))).some((r) => r.id === d));
+  ok("committee_candidates needs 2+ chars", (await as(c, () => q(`select * from committee_candidates('d')`))).length === 0);
+  const terms = await as(c, () => q(`select * from committee_terms_admin()`));
+  ok("committee_terms_admin: names + can_edit (own term not editable)", terms.length > 0 && terms.some((r) => r.member_id === c && r.can_edit === false) && terms.some((r) => r.can_edit === true));
+  await throws("audit_feed needs audit.view", () => as(b, () => q(`select * from audit_feed()`)), /Not allowed/);
+  const feed = await as(c, () => q(`select * from audit_feed(null, 'members.approve')`));
+  ok("audit_feed filters by action with actor name", feed.length >= 1 && feed.every((r) => r.action === "members.approve") && feed[0].actor_name === "carol");
+  ok("audit_feed actor filter 'system'", (await as(c, () => q(`select * from audit_feed('system')`))).every((r) => r.actor_id === null));
+  ok("audit_feed date filter (future -> none)", (await as(c, () => q(`select * from audit_feed(null, null, '2999-01-01')`))).length === 0);
+  ok("audit_actions", (await as(c, () => q(`select * from audit_actions()`))).some((r) => r.action === "members.approve"));
+}
+
+// --- announcements + resources (migration 012)
+{
+  const m3 = mk.m3; // active member
+  ok("d can post (Treasurer), not moderate", (await has(d, "announcements.post")) && !(await has(d, "announcements.moderate")));
+  await throws("plain member can't post", () => as(m3, () => q(`insert into announcements (title, body) values ('Hello all','x')`)), /row-level security/);
+  const pub = (await as(d, () => q(`insert into announcements (title, body, pinned) values ('Workshop on Friday','**Bring laptops**', true) returning id, created_by, status`)))[0];
+  ok("post stamps author + published", pub.created_by === d && pub.status === "published");
+  const mem = (await as(d, () => q(`insert into announcements (title, body, audience) values ('Members only meetup','secret','members') returning id`)))[0];
+  await throws("non-moderator can't insert hidden", async () => { const r = await as(d, () => q(`insert into announcements (title, body, status) values ('Hidden one','x','hidden') returning status`)); if (r[0].status !== "hidden") throw new Error("forced published"); }, /forced published|permission denied/);
+  const anonSees = (await as(null, () => q(`select id from announcements`))).map((r) => r.id);
+  ok("anon sees public, not members-only", anonSees.includes(pub.id) && !anonSees.includes(mem.id));
+  ok("plain signed-in non-member doesn't see members-only", !(await as(b, () => q(`select id from announcements`))).some((r) => r.id === mem.id));
+  ok("active member sees members-only", (await as(m3, () => q(`select id from announcements`))).some((r) => r.id === mem.id));
+  ok("feed view shows author name", (await as(null, () => q(`select author_name from announcement_feed where id=$1`, [pub.id])))[0].author_name === "dave");
+  ok("author_name null for non-authors", (await as(null, () => q(`select author_name($1) n`, [b])))[0].n === null);
+  await throws("poster can't hide", () => as(d, () => q(`update announcements set status='hidden' where id=$1`, [pub.id])), /Only moderators/);
+  ok("poster edits own", (await as(d, () => q(`update announcements set title='Workshop on Saturday' where id=$1 returning id`, [pub.id]))).length === 1);
+  ok("other poster can't edit", (await as(mk.m3, () => q(`update announcements set title='hacked title' where id=$1 returning id`, [pub.id]))).length === 0);
+  ok("moderator hides", (await as(c, () => q(`update announcements set status='hidden' where id=$1 returning created_by`, [pub.id])))[0].created_by === d);
+  ok("hidden gone for anon", !(await as(null, () => q(`select id from announcements`))).some((r) => r.id === pub.id));
+  await throws("emailed_at not client-writable", () => as(c, () => q(`update announcements set emailed_at=now() where id=$1`, [pub.id])), /permission denied/);
+  ok("moderator deletes", (await as(c, () => q(`delete from announcements where id=$1 returning id`, [mem.id]))).length === 1);
+  ok("announcement changes audited", (await q(`select count(*)::int n from audit_log where target_table='announcements'`))[0].n >= 4);
+
+  // resources
+  const r1 = (await as(d, () => q(`insert into resources (title, url, type, tags) values ('Intro to pandas','https://pandas.pydata.org','article', array[' Python','python','Data ', '']) returning id, status, tags`)))[0];
+  ok("non-moderator share is pending, tags normalised", r1.status === "pending" && JSON.stringify([...r1.tags].sort()) === '["data","python"]');
+  const r2 = (await as(c, () => q(`insert into resources (title, url, type) values ('fast.ai course','https://course.fast.ai','course') returning id, status, reviewed_by`)))[0];
+  ok("moderator share auto-approved", r2.status === "approved" && r2.reviewed_by === c);
+  await throws("url must be http(s)", () => as(c, () => q(`insert into resources (title, url) values ('Bad link here','javascript:alert(1)')`)), /check/);
+  await throws("member can't share without resources.post", () => as(m3, () => q(`insert into resources (title, url) values ('My link here','https://x.test')`)), /row-level security/);
+  ok("active member sees approved only", (await as(m3, () => q(`select id from resources`))).map((r) => r.id).join() === r2.id);
+  ok("alumni sees approved", (await as(mk.m1, () => q(`select id from resources`))).some((r) => r.id === r2.id));
+  ok("anon sees nothing", (await as(null, () => q(`select id from resources`)).catch(() => [])).length === 0);
+  ok("sharer sees own pending", (await as(d, () => q(`select id from resources where id=$1`, [r1.id]))).length === 1);
+  await throws("sharer can't approve own", () => as(d, () => q(`update resources set status='approved' where id=$1`, [r1.id])), /Only moderators/);
+  const ap = (await as(c, () => q(`update resources set status='approved' where id=$1 returning reviewed_by, reviewed_at`, [r1.id])))[0];
+  ok("moderator approves (reviewer stamped)", ap.reviewed_by === c && ap.reviewed_at);
+  await throws("sharer can't edit after review", () => as(d, () => q(`update resources set title='Changed title' where id=$1`, [r1.id])), /Reviewed resources/);
+  ok("sharer can't delete approved", (await as(d, () => q(`delete from resources where id=$1 returning id`, [r1.id]))).length === 0);
+  ok("resource_feed author", (await as(m3, () => q(`select author_name from resource_feed where id=$1`, [r1.id])))[0].author_name === "dave");
+
+  // recipients
+  await throws("email_recipients is server-only", () => as(c, () => q(`select * from email_recipients()`)), /permission denied/);
+  const all = (await q(`select email from email_recipients()`)).map((r) => r.email);
+  ok("recipients = active members only", all.length >= 1 && all.every((e) => e) && !all.includes("bob@x.test"));
+  const withAlumni = await q(`select email from email_recipients(null, null, true)`);
+  ok("include alumni adds more", withAlumni.length > all.length);
+  const mdept = (await q(`select department, batch from members where id=$1`, [m3]))[0];
+  ok("segment filter", (await q(`select email from email_recipients($1, $2)`, [mdept.department.toLowerCase(), mdept.batch])).length >= 1 && (await q(`select email from email_recipients('NOPE')`)).length === 0);
+  await q(`update profiles set email_opt_out=true where id=$1`, [m3]);
+  ok("opt-out excluded", (await q(`select count(*)::int n from email_recipients()`))[0].n === all.length - 1);
+  await q(`update profiles set email_opt_out=false where id=$1`, [m3]);
+  await throws("member_segments needs messages.*", () => as(m3, () => q(`select * from member_segments()`)), /Not allowed/);
+  ok("member_segments for GS", (await as(c, () => q(`select * from member_segments()`))).length >= 1);
+}
+
+// --- home content (migration 013)
+{
+  const blocks = await as(null, () => q(`select id from home_blocks order by id`));
+  ok("home blocks seeded + public", blocks.map((r) => r.id).join() === "about,join_cta");
+  await throws("anon can't edit blocks", async () => { const r = await as(null, () => q(`update home_blocks set body='x' where id='about' returning id`)); if (!r.length) throw new Error("no rows"); }, /permission denied|no rows/);
+  ok("non-manager edit -> 0 rows", (await as(b, () => q(`update home_blocks set body='x' where id='about' returning id`))).length === 0);
+  const ed = await as(c, () => q(`update home_blocks set title='About us', body='We **love** data' where id='about' returning updated_by`));
+  ok("events.manage edits + stamped", ed.length === 1 && ed[0].updated_by === c);
+  await throws("can't add blocks", () => as(c, () => q(`insert into home_blocks (id, title) values ('extra','x')`)), /permission denied/);
+  await throws("can't delete blocks", () => as(c, () => q(`delete from home_blocks where id='about'`)), /permission denied/);
+  ok("block edit audited", (await q(`select count(*)::int n from audit_log where action='home_blocks.update' and target_id='about' and actor_id=$1`, [c]))[0].n === 1);
+  const st = (await as(null, () => q(`select * from site_stats()`)))[0];
+  ok("site_stats for anon", st && Number(st.members) >= 1 && Number(st.committee) >= 1 && "photos" in st);
+  ok("event cover upload (events.manage)", (await as(c, () => q(`insert into storage.objects (bucket_id, name) values ('event-covers', 'x/cover.jpg') returning name`))).length === 1);
+  await throws("event cover upload needs events.manage", () => as(b, () => q(`insert into storage.objects (bucket_id, name) values ('event-covers', 'y/cover.jpg')`)), /row-level security/);
+}
+
+// --- admin_update_member (migration 014); carol = GS (members.edit), m3 active, d = Treasurer (no members.edit)
+{
+  const m3 = mk.m3;
+  const before = (await q(`select student_id, department, batch, status from members where id=$1`, [m3]))[0];
+  const upd = (u, id, sid, dept, batch, grad) => as(u, () => q(`select admin_update_member($1,$2,$3,$4,$5) s`, [id, sid, dept, batch, grad]));
+  await throws("admin_update_member needs members.edit", () => upd(d, m3, "221-15-9999", "SWE", "62", nextMonth(12)), /Not allowed/);
+  await throws("anon can't call admin_update_member", () => upd(null, m3, "221-15-9999", "SWE", "62", nextMonth(12)), /permission denied/);
+  await throws("can't edit own record", () => upd(c, c, "221-15-9999", "SWE", "62", nextMonth(12)), /your own/);
+  await throws("bad student id rejected", () => upd(c, m3, "abc", "SWE", "62", nextMonth(12)), /Invalid student ID/);
+  await throws("bad batch rejected", () => upd(c, m3, "221-15-9999", "SWE", "6x", nextMonth(12)), /Batch/);
+  const other = (await q(`select student_id from members where id<>$1 limit 1`, [m3]))[0].student_id;
+  await throws("duplicate student id rejected", () => upd(c, m3, other, "SWE", "62", nextMonth(12)), /another member/);
+  const mid = nextMonth(12).slice(0, 8) + "15";
+  const r = await upd(c, m3, " 221-15-9999 ", "  Software   Eng ", "62", mid);
+  const after = (await q(`select student_id, department, batch, expected_graduation::text g, status from members where id=$1`, [m3]))[0];
+  ok("admin edits details (normalised, month start)", r[0].s === "active" && after.student_id === "221-15-9999" && after.department === "Software Eng" && after.batch === "62" && after.g === nextMonth(12));
+  const log = (await q(`select actor_id, new_data details from audit_log where action='members.edit_details' and target_id=$1`, [m3]));
+  ok("edit audited with from/to diff", log.length === 1 && log[0].actor_id === c && log[0].details.student_id.from === before.student_id && log[0].details.batch.to === "62");
+  ok("no-op edit not logged", (await upd(c, m3, "221-15-9999", "Software Eng", "62", nextMonth(12)))[0].s === "active" && (await q(`select count(*)::int n from audit_log where action='members.edit_details'`))[0].n === 1);
+  ok("past graduation makes active -> alumni", (await upd(c, m3, "221-15-9999", "Software Eng", "62", nextMonth(-2)))[0].s === "alumni");
+  ok("and back to active", (await upd(c, m3, before.student_id, before.department, before.batch, nextMonth(24)))[0].s === "active");
+}
+
+// --- study groups (migration 015). m3 active, m1 alumni, bob non-member, d = Treasurer (no groups.*),
+// carol = GS (groups.manage + groups.create).
+{
+  const m3 = mk.m3, m1 = mk.m1;
+  const m2 = mk.m2; const m2Status = (await q(`select status from members where id=$1`, [m2]))[0].status;
+  await q(`update members set status='active' where id=$1`, [m2]);
+  const mkG = (u, code = "cse 311", extra = {}) => as(u, () => q(
+    `insert into study_groups (course_code, title, description, discord_url) values ($1,$2,$3,$4) returning id, course_code, status, created_by`,
+    [code, extra.title ?? "Database systems study", extra.desc ?? " Weekly problem sessions ", extra.discord ?? "https://discord.gg/abcDEF12"]));
+  const g = (await mkG(m3))[0];
+  ok("active member creates group (code normalised, open, creator stamped)", g.course_code === "CSE 311" && g.status === "open" && g.created_by === m3);
+  ok("creator auto-joined", (await q(`select member_id from study_group_members where group_id=$1`, [g.id])).map((r) => r.member_id).join() === m3);
+  await throws("non-member can't create", () => mkG(b), /row-level security/);
+  await throws("alumni can't create", () => mkG(m1), /row-level security/);
+  await throws("bad discord link rejected", () => mkG(m3, "CSE 312", { discord: "https://evil.test/x" }), /check/);
+  await throws("bad course code rejected", () => mkG(m3, "<script>"), /check/);
+  await throws("discord_url not column-readable", () => as(m3, () => q(`select discord_url from study_groups`)), /permission denied/);
+  ok("bob (non-member) sees no groups", (await as(b, () => q(`select id from study_groups`))).length === 0);
+  ok("alumni sees open group", (await as(m1, () => q(`select id from study_group_cards`))).length === 1);
+  ok("m2 joins", (await as(m2, () => q(`insert into study_group_members (group_id) values ($1) returning member_id`, [g.id])))[0].member_id === m2);
+  await throws("can't join twice", () => as(m2, () => q(`insert into study_group_members (group_id) values ($1)`, [g.id])), /duplicate key/);
+  await throws("can't add someone else", () => as(m2, () => q(`insert into study_group_members (group_id, member_id) values ($1,$2)`, [g.id, mk.m4])), /permission denied/);
+  await throws("alumni can't join", () => as(m1, () => q(`insert into study_group_members (group_id) values ($1)`, [g.id])), /row-level security/);
+  const card = (await as(m2, () => q(`select member_count, joined, creator_name from study_group_cards where id=$1`, [g.id])))[0];
+  ok("cards: count, joined, creator name", card.member_count === 2 && card.joined === true && card.creator_name === "m3");
+  ok("invite visible to members", (await as(m2, () => q(`select study_group_invite($1) u`, [g.id])))[0].u === "https://discord.gg/abcDEF12");
+  ok("invite hidden from non-joined alumni", (await as(m1, () => q(`select study_group_invite($1) u`, [g.id])))[0].u === null);
+  const roster = await as(m1, () => q(`select * from study_group_roster($1)`, [g.id]));
+  ok("roster: creator first, names", roster.length === 2 && roster[0].is_creator && roster[0].full_name === "m3" && roster[1].full_name === "m2");
+  await q(`update profiles set show_batch=false where id=$1`, [m2]);
+  ok("roster respects show_batch", (await as(m1, () => q(`select batch from study_group_roster($1) where member_id=$2`, [g.id, m2])))[0].batch === null);
+  await throws("roster hidden from non-members", () => as(b, () => q(`select * from study_group_roster($1)`, [g.id])), /Group not found/);
+  ok("non-creator can't edit", (await as(m2, () => q(`update study_groups set title='Hijacked group' where id=$1 returning id`, [g.id]))).length === 0);
+  ok("creator edits (description trimmed)", (await as(m3, () => q(`update study_groups set description='  ' where id=$1 returning description`, [g.id])))[0]?.description === null);
+  await throws("creator can't hide", () => as(m3, () => q(`update study_groups set status='hidden' where id=$1`, [g.id])), /Only moderators/);
+  ok("member can't remove others", (await as(m2, () => q(`delete from study_group_members where group_id=$1 and member_id=$2 returning id`, [g.id, m3]))).length === 0);
+  ok("member leaves", (await as(m2, () => q(`delete from study_group_members where group_id=$1 and member_id=$2 returning id`, [g.id, m2]))).length === 1);
+  ok("leaving not audited", (await q(`select count(*)::int n from audit_log where target_table='study_group_members'`))[0].n === 0);
+  await as(m2, () => q(`insert into study_group_members (group_id) values ($1)`, [g.id]));
+  ok("moderator removes member (audited)", (await as(c, () => q(`delete from study_group_members where group_id=$1 and member_id=$2 returning id`, [g.id, m2]))).length === 1
+    && (await q(`select actor_id from audit_log where target_table='study_group_members'`))[0]?.actor_id === c);
+  ok("moderator hides", (await as(c, () => q(`update study_groups set status='hidden' where id=$1 returning status`, [g.id])))[0].status === "hidden");
+  ok("hidden: gone for alumni, creator still sees", (await as(m1, () => q(`select id from study_groups`))).length === 0 && (await as(m3, () => q(`select id from study_groups`))).length === 1);
+  await throws("can't join hidden", () => as(m2, () => q(`insert into study_group_members (group_id) values ($1)`, [g.id])), /row-level security/);
+  for (let i = 0; i < 5; i++) await mkG(m3, `CSE 40${i}`); // first group is hidden, so 5 open now
+  await throws("open-group cap per creator", () => mkG(m3, "CSE 499"), /at most 5/);
+  ok("moderator (groups.create, not a member) creates", (await mkG(c, "STA 101"))[0].created_by === c);
+  ok("non-creator can't delete", (await as(m2, () => q(`delete from study_groups where id=$1 returning id`, [g.id]))).length === 0);
+  ok("creator deletes own (cascade)", (await as(m3, () => q(`delete from study_groups where id=$1 returning id`, [g.id]))).length === 1
+    && (await q(`select count(*)::int n from study_group_members where group_id=$1`, [g.id]))[0].n === 0);
+  ok("group changes audited", (await q(`select count(*)::int n from audit_log where target_table='study_groups'`))[0].n >= 4);
+  await q(`update members set status=$2 where id=$1`, [m2, m2Status]);
+}
+
+// --- mail cron via pg_net (migration 016)
+{
+  ok("call_send_mail: not configured -> null, no call", (await q(`select call_send_mail() r`))[0].r === null && (await q(`select count(*)::int n from net.calls`))[0].n === 0);
+  await q(`insert into vault.decrypted_secrets values ('dsc_cron_secret','short'), ('dsc_site_url','https://dsc.example.com/')`);
+  ok("short secret refused", (await q(`select call_send_mail() r`))[0].r === null);
+  await q(`update vault.decrypted_secrets set decrypted_secret='0123456789abcdef0123' where name='dsc_cron_secret'`);
+  const rid = (await q(`select call_send_mail() r`))[0].r;
+  const call = (await q(`select * from net.calls`))[0];
+  ok("posts to <site>/api/cron/send-mail with bearer from vault", rid !== null && call.url === "https://dsc.example.com/api/cron/send-mail"
+    && call.headers.Authorization === "Bearer 0123456789abcdef0123" && call.timeout_milliseconds === 55000);
+  await q(`update vault.decrypted_secrets set decrypted_secret='https://dsc.example.com/evil/path' where name='dsc_site_url'`);
+  ok("site url must be an origin", (await q(`select call_send_mail() r`))[0].r === null);
+  await throws("clients can't call call_send_mail", () => as(c, () => q(`select call_send_mail()`)), /permission denied/);
+  await throws("anon can't call call_send_mail", () => as(null, () => q(`select call_send_mail()`)), /permission denied/);
+}
+
+// --- super admins + standing + idle setting (migration 018). sam = super admin (only one), m3 active, c = GS
+{
+  const m3 = mk.m3;
+  ok("super admin passes has_permission for every key", (await as(sam, () => q(`select bool_and(has_permission(key)) v from permissions`)))[0].v === true);
+  ok("super admin passes even unknown-to-positions key (positions.manage)", await has(sam, "positions.manage"));
+  ok("only one super admin to start", (await q(`select count(*)::int n from profiles where is_super_admin`))[0].n === 1);
+  await throws("GS (not super admin) can't grant", () => as(c, () => q(`select set_super_admin($1, true)`, [m3])), /Only super admins/);
+  await throws("anon can't call set_super_admin", () => as(null, () => q(`select set_super_admin($1, true)`, [m3])), /permission denied/);
+  await throws("last super admin can't revoke self", () => as(sam, () => q(`select set_super_admin($1, false)`, [sam])), /last super admin/);
+  await throws("only active members can be granted", () => as(sam, () => q(`select set_super_admin($1, true)`, [b])), /active members/);
+  const cand = await as(sam, () => q(`select * from super_admin_candidates('m3')`));
+  ok("candidates search finds active member", cand.length === 1 && cand[0].id === m3);
+  ok("candidates: short query -> none", (await as(sam, () => q(`select * from super_admin_candidates('m')`))).length === 0);
+  ok("candidates: LIKE wildcards escaped", (await as(sam, () => q(`select * from super_admin_candidates('%%')`))).length === 0);
+  await throws("candidates need super admin", () => as(c, () => q(`select * from super_admin_candidates('m3')`)), /Not allowed/);
+  await as(sam, () => q(`select set_super_admin($1, true)`, [m3]));
+  ok("granted", (await q(`select is_super_admin from profiles where id=$1`, [m3]))[0].is_super_admin === true);
+  await throws("grant twice refused", () => as(sam, () => q(`select set_super_admin($1, true)`, [m3])), /already/);
+  const g = (await q(`select actor_id, target_id, new_data from audit_log where action='super_admin.grant'`))[0];
+  ok("grant audited (who, target, granted)", g.actor_id === sam && g.target_id === m3 && g.new_data.granted === true);
+  ok("list shows both, is_self", (await as(sam, () => q(`select id, is_self from super_admin_list()`))).filter((r) => r.is_self).length === 1);
+  ok("not in candidates once granted", (await as(sam, () => q(`select * from super_admin_candidates('m3')`))).length === 0);
+  ok("new super admin can revoke the old one", (await as(m3, () => q(`select set_super_admin($1, false)`, [sam]))).length === 1);
+  ok("revoke audited", (await q(`select actor_id, new_data from audit_log where action='super_admin.revoke'`))[0]?.new_data.granted === false);
+  await throws("now m3 is last: can't revoke self", () => as(m3, () => q(`select set_super_admin($1, false)`, [m3])), /last super admin/);
+  await throws("former super admin can't act", () => as(sam, () => q(`select set_super_admin($1, true)`, [sam])), /Only super admins/);
+  // restore: m3 grants sam back, sam revokes m3 (self-revoke allowed when not last)
+  await q(`insert into members (id, student_id, department, batch, expected_graduation, university_email, bkash_number, bkash_trxid, fee_amount, status) values ($1,'221-15-5555','CSE','61',$2,'s@diu.edu.bd','01712345678','SAMTRX0001',205,'active') on conflict (id) do update set status='active'`, [sam, nextMonth(24)]);
+  await as(m3, () => q(`select set_super_admin($1, true)`, [sam]));
+  ok("self-revoke allowed when not last", (await as(m3, () => q(`select set_super_admin($1, false)`, [m3]))).length === 1 && (await q(`select count(*)::int n from profiles where is_super_admin`))[0].n === 1);
+
+  const acc = async (u) => (await as(u, () => q(`select my_access() a`)))[0].a;
+  const a3 = await acc(m3), ab = await acc(b), ac = await acc(c), am1 = await acc(mk.m1);
+  ok("my_access: member_status + on_committee", a3.member_status === "active" && a3.on_committee === false && ab.member_status === null && ab.on_committee === false && ac.on_committee === true && am1.member_status === "alumni");
+  ok("my_access still lists permissions", Array.isArray(ac.permissions) && ac.permissions.includes("members.approve"));
+
+  ok("idle timeout default 30, public read", (await as(null, () => q(`select idle_timeout_minutes from site_settings`)))[0].idle_timeout_minutes === 30);
+  await throws("idle timeout range checked", () => q(`update site_settings set idle_timeout_minutes=2`), /check/);
+  ok("super admin updates idle timeout", (await as(sam, () => q(`update site_settings set idle_timeout_minutes=20 returning idle_timeout_minutes`)))[0].idle_timeout_minutes === 20);
+  ok("non-admin can't", (await as(m3, () => q(`update site_settings set idle_timeout_minutes=60 returning id`))).length === 0);
+}
+
+// --- drop membership_applications (migration 017), applied last
+{
+  const before = (await q(`select count(*)::int n from membership_applications`))[0].n;
+  for (const f of readdirSync(dir).sort().filter((f) => LATE.test(f))) { await db.exec(readFileSync(`${dir}/${f}`, "utf8")); console.log("applied", f); }
+  ok("membership_applications dropped", (await q(`select to_regclass('public.membership_applications') r`))[0].r === null);
+  ok("006 trigger functions dropped", (await q(`select count(*)::int n from pg_proc where proname in ('enforce_application_change','apply_membership_decision')`))[0].n === 0);
+  const snap = await q(`select new_data from audit_log where action='membership_applications.archived'`);
+  ok(`rows archived to audit_log first (${before})`, before > 0 && snap.length === 1 && snap[0].new_data.count === before && snap[0].new_data.rows.length === before);
+  ok("member_since kept after drop", (await q(`select member_since from profiles where id=$1`, [fay]))[0].member_since !== null);
+  ok("members still work after drop", (await as(c, () => q(`select count(*)::int n from members`)))[0].n >= 1);
+  await db.exec(readFileSync(`${dir}/${readdirSync(dir).sort().find((f) => LATE.test(f))}`, "utf8"));
+  ok("017 re-run is a no-op", (await q(`select count(*)::int n from audit_log where action='membership_applications.archived'`))[0].n === 1);
+}
+
+// --- Inactive position grants nothing
+await q(`update positions set active=false where name='Treasurer'`);
+ok("inactive position grants nothing", !(await has(d, "members.export")));
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

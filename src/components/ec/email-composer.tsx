@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { Send } from "lucide-react";
 import { toast } from "sonner";
-import { sendBulkEmail } from "@/app/(ec)/ec/email/actions";
+import { sendBulkEmail } from "@/app/(dashboard)/dashboard/email/actions";
 import { AudiencePicker, type Segment } from "@/components/ec/audience-picker";
 import { MarkdownField } from "@/components/ec/markdown-field";
 import { Button } from "@/components/ui/button";

@@ -3,7 +3,7 @@
 import { useTransition } from "react";
 import { Mail } from "lucide-react";
 import { toast } from "sonner";
-import { emailMyCard } from "@/app/(member)/id-card/actions";
+import { emailMyCard } from "@/app/(dashboard)/dashboard/id-card/actions";
 import { Button } from "@/components/ui/button";
 
 export function EmailCardButton() {

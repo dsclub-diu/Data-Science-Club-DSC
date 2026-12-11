@@ -37,6 +37,23 @@ export async function saveSettings(input: SettingsInput): Promise<ActionResult> 
   return { ok: true, message: "Settings saved. The join page shows them now." };
 }
 
+const sessionSchema = z.object({
+  idle_timeout_minutes: z.coerce.number().int("Whole minutes only.").min(5, "At least 5 minutes.").max(240, "At most 240 minutes (4 hours)."),
+});
+
+/** Idle sign-out minutes (site_settings.idle_timeout_minutes, migration 018). /admin pages stay capped at 15. */
+export async function saveSessionSettings(input: z.input<typeof sessionSchema>): Promise<ActionResult> {
+  await superAdmin();
+  const p = sessionSchema.safeParse(input);
+  if (!p.success) return { ok: false, message: p.error.issues[0]!.message };
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("site_settings").update(p.data).eq("id", true).select("id");
+  if (error) return { ok: false, message: friendlyDbError(error) };
+  if (!data?.length) return { ok: false, message: "Not allowed." };
+  revalidatePath("/", "layout");
+  return { ok: true, message: `Idle sign-out set to ${p.data.idle_timeout_minutes} minutes.` };
+}
+
 export async function sendTestEmail(): Promise<ActionResult> {
   const { user, profile } = await superAdmin();
   if (!user.email) return { ok: false, message: "Your account has no email address." };

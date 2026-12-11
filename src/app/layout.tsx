@@ -1,9 +1,14 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Inter, Space_Grotesk } from "next/font/google";
+import { IdleGuard } from "@/components/idle-guard";
 import { Navbar } from "@/components/navbar";
+import { SignedOutNotice } from "@/components/signed-out-notice";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { Watermark } from "@/components/watermark";
+import { getSession } from "@/lib/auth";
+import { getSiteSettings } from "@/lib/membership-server";
 import "./globals.css";
 
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
@@ -14,7 +19,9 @@ export const metadata: Metadata = {
   description: "Data Science Club, Daffodil International University. In data we trust.",
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const { user } = await getSession();
+  const settings = user ? await getSiteSettings() : null;
   return (
     // Font variables must live on <html>: globals.css applies font-sans there.
     <html lang="en" className={`${inter.variable} ${spaceGrotesk.variable}`} suppressHydrationWarning>
@@ -24,6 +31,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           <Navbar />
           {children}
           <Toaster richColors closeButton position="top-center" />
+          <Suspense fallback={null}><SignedOutNotice /></Suspense>
+          {user && settings && <IdleGuard timeoutMinutes={settings.idle_timeout_minutes} />}
         </ThemeProvider>
       </body>
     </html>
