@@ -28,7 +28,7 @@ tests/e2e/NN-*.mjs             Specs, one per feature area (join, approvals/veri
                                profile, committee, admin, announcements/email/resources, home content,
                                error/loading states + 375px sweep, member edit + study groups,
                                roles/navigation/session timeouts).
-tests/run-e2e.mjs              Builds the app with fake env into .next-e2e/ (never touches .next; restores
+tests/run-e2e.mjs              Builds the app with fake env into .next-e2e/ (never .next or .next-dev; restores
                                tsconfig.json/next-env.d.ts, which next build rewrites), starts the SMTP sink,
                                the stand-in (fresh + seeded before every spec) and `next start` on :3123,
                                runs the specs, prints a summary.

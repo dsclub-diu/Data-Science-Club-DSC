@@ -13,6 +13,7 @@ Data Science Club (DIU) web app: public site, member area, executive-committee (
 - next-themes (system default, choice saved in localStorage)
 
 Commands: `npm run dev`, `npm run build`, `npm run lint`, `npx tsc --noEmit`, `npm run test:db` (PGlite migration/RLS suite), `npm run test:e2e` (browser specs against a local Supabase stand-in; see `tests/README.md`). Supabase CLI is a dev dependency: use `npx supabase ...`.
+Output folders (next.config.ts): `next dev --turbopack` → `.next-dev`, webpack dev → `.next-dev-webpack`, `next build`/`start` → `.next`, e2e runner → `.next-e2e` (`E2E_DIST_DIR`). Keeping them apart means a build or a second server never overwrites a running dev server.
 
 ## Environment
 Values live in `.env.local` (git-ignored). Never hardcode or commit them; `.env.example` lists the names only.
@@ -47,7 +48,8 @@ supabase/migrations/    001 profiles, 002 permissions, 003 public committee, 004
                         007 members, 008 email queue + id-cards, 009 profile visibility + avatars, 010 committee by term,
                         011 admin read models, 012 announcements + resources, 013 home content,
                         014 admin_update_member, 015 study groups, 016 mail cron (pg_net + Vault), 017 drop membership_applications,
-                        018 super admins + my_access standing + idle_timeout_minutes
+                        018 super admins + my_access standing + idle_timeout_minutes,
+                        019 service_role grants, 020 committee people (name-only committee members)
 supabase/seed.sql       local-only seed (db reset); never runs on db push
 public/brand/           in-data-we-trust.png (fixed watermark behind every page)
 ```
@@ -71,6 +73,7 @@ Dark `#07080C`, light `#F5F6F8`, green `#6CCB4A` (primary), blue `#1E6FE8` (`#5B
 - Members (007): `members` is the membership record. Status pending → active | rejected, active ↔ suspended, active → alumni (nightly `refresh_alumni_status`, pg_cron). bKash TrxID + fee; `verify_payment` then `approve_member` (assigns `DSC-YYYY-NNNN`, never own). `site_settings` single row (fee, bKash number/name; super admin edits). `review_queue()`, `verify_member(code)` for /dashboard/approvals and /dashboard/verify. Fixed fields (student ID, department, batch, graduation) are corrected only via `admin_update_member(...)` (014, `members.edit`, never own, audit `members.edit_details`).
 - Email (008): `email_queue` is server-only (secret key). Everything is queued; `/api/cron/send-mail` drains it every 10 min (016: pg_cron job `dsc-send-mail` → `call_send_mail()` → pg_net, reading Vault secrets `dsc_cron_secret` + `dsc_site_url`; `vercel.json` only a daily backup) within `DAILY_SEND_LIMIT` (Dhaka day), priority transactional > digest > bulk, 3 attempts. Bulk mail respects `profiles.email_opt_out`.
 - ID cards (008): private `id-cards` bucket, PNG cached per fingerprint (`ensureCard`). Profile (009): `show_*` toggles decide what the committee pages expose; public `avatars` bucket (own folder only).
+- Committee people (020): `committee_people` = committee members without an account (name, photo in `avatars/committee/`, dept, batch, private email, links). A term has **exactly one** of `member_id` / `committee_person_id` (check `committee_terms_one_holder`); holder limits count both. Public reads only public columns of people who hold a term; writes = `committee.manage`; delete blocked while they hold a term. `create_committee_person_with_term()` (invoker, so RLS applies), `link_committee_person(person, profile)` moves terms onto an account (same anti-escalation rules, audit `committee_people.link`), `committee_people_admin()`. Code reading `committee_terms.member_id` must allow NULL.
 - Committee (010): `current_committee()` / `committee_by_term(label)` / `past_committee_terms()` return tree rows (`row_tier`, `row_order`; "equal to" positions share a row).
 - Admin (011): permission-checked definer read models `member_directory`, `member_status_counts`, `committee_candidates`, `committee_terms_admin` (`can_edit`), `audit_feed`, `audit_actions`. `log_audit_as(actor, …)` (secret key) records who did a secret-key action; use `logAudit()` in `src/lib/audit-server.ts`.
 - Announcements (012): `announcements` (audience public|members, pinned, status published|hidden, `emailed_at` server-only). Post = `announcements.post` (own edits), moderate = edit/hide/delete any. Members-only posts need an **active** member (`is_active_member()`). Read via `announcement_feed` view (adds `author_name()`, which only resolves people who posted).

@@ -478,3 +478,86 @@ Use separate browsers or private windows per account. Set up roles in `/admin/co
   - After the idle sign-out and the avatar-menu "Sign out", production builds still showed the signed-in navbar. The redirect from the server action rendered with the old cookie. Now the actions only end the session and the browser does a full page load.
   - Another tab was told "signed out" before the sign-out had finished. The broadcast is now sent afterwards.
   - `/admin/members` scrolled sideways on phones: an `sr-only` table header label escaped its scroll box. The scroll wrappers are now `relative` (members table, status tabs, positions table).
+
+## `npm run dev` exiting / broken pages on Windows (2026-12-11)
+- **Cause:**
+  - `next dev --turbopack`, webpack `next dev`, `npm run build` and the e2e runner's first version all wrote to `.next`.
+  - A build while dev runs, or two dev servers at once, left it mixed: 500s with "Could not find the module … in the React Client Manifest", plus ENOENT on manifests.
+  - `next dev` quits to the prompt without a message whenever its server child exits for any reason other than a config restart.
+  - I couldn't reproduce the silent exit itself on a clean folder. Turbopack and webpack, before and after a build, and with test-build churn all stayed up, and no crash was logged by Windows.
+- **Fix** (`next.config.ts`):
+  - `next dev --turbopack` → `.next-dev`, webpack dev → `.next-dev-webpack`, `next build`/`start` → `.next` (unchanged for Vercel).
+  - The e2e runner → `.next-e2e` (or `.next-e2e-dev` with `--dev`), and only through `E2E_DIST_DIR`. Any other value is rejected, so it can never point at a dev folder.
+  - `tsconfig.json` includes the new types folders, so dev doesn't rewrite it.
+- **Verified:**
+  - `npm run dev` served `/` while `npm run build` and the e2e runner ran alongside it.
+  - The webpack dev server went from 500 to 200 on `/` after moving to its own folder.
+- `.next` was rebuilt cleanly by the final `npm run build`.
+
+## ID card image broken + no email after approval (2026-12-11)
+- **Cause of both: the secret key had no table access.**
+  - The live project doesn't auto-grant new `public` tables and functions to `service_role`. Migrations granted `anon`/`authenticated` explicitly but never `service_role`.
+  - Every `createAdminClient()` call failed with `42501 permission denied for table members` (also `email_queue`, `site_settings`, `current_position_of` …).
+  - Card: `ensureCard` threw, so `/dashboard/id-card/card.png` returned 503.
+  - Email: the welcome email insert into `email_queue` failed, so nothing was ever queued.
+  - The bucket, satori font (built into next/og) and logo (embedded data URL) were fine.
+  - Fix: migration `20261211000019_service_role_grants.sql`, which grants `service_role` access to existing and future tables, sequences and functions. `anon`/`authenticated` are unchanged and `audit_log` stays append-only.
+  - The test stubs now mirror the live project (no automatic grants to any role). The DB suite fails without 019, with the same error.
+- **Also: `SMTP_PASS` is empty in `.env.local`.** nodemailer: `EAUTH: Missing credentials for "PLAIN"`.
+- **Settings → Email delivery** now shows:
+  - missing SMTP settings (by name)
+  - queue access errors
+  - the last SMTP error from the queue (exact code + server reply + a hint for Gmail/Workspace codes)
+- **Settings → Email** buttons:
+  - "Check SMTP login" (connects and authenticates, sends nothing)
+  - "Send test email to me" (now sent directly, showing the SMTP reply or error on the page)
+  - Queue failures now store the full SMTP error.
+- **Dev only:** approve and reject send queued mail at once (`sendQueuedNowInDev`). Production still waits for the 10-minute cron.
+
+## Gmail OAuth2 sending + "Resend welcome email" (2026-12-11)
+- **How the mailer logs in:**
+  - It uses **Gmail OAuth2** (XOAUTH2 over smtp.gmail.com:465, SSL) when `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` and `GMAIL_REFRESH_TOKEN` are all set. nodemailer gets and refreshes access tokens itself.
+  - Otherwise it falls back to `SMTP_PASS`.
+  - `SMTP_HOST`/`SMTP_PORT` default to smtp.gmail.com/465.
+- **Settings → Email delivery** shows which method is in use. "Check SMTP login" gets a fresh access token and logs in, sending nothing.
+- **OAuth errors come with hints:**
+  - `invalid_grant`: token expired or revoked, so run the script again.
+  - `unauthorized_client`: wrong client.
+  - `invalid_client`.
+  - Workspace admin blocks: `admin_policy_enforced` / `access_denied` / `org_internal`.
+  - Gmail `535 5.7.8` with OAuth: wrong `SMTP_USER` or scope.
+- **Resend welcome email**: Admin → Members → ⋯ on an active member.
+  - Queues the welcome email with the current ID card attached. The card is redrawn only if its data changed; the QR code never changes.
+  - Needs `members.edit` (super admins have every permission).
+  - Allowed once per 10 minutes per member; the welcome sent at approval counts.
+  - Audited as `members.resend_welcome`.
+  - In dev it's sent straight away, like approve.
+  - Use it for members approved while email was broken, such as DSC-2026-0001.
+
+### Set up Gmail OAuth2 (one time, by hand)
+1. **Create a Google Cloud project.** Go to https://console.cloud.google.com/ **signed in as dsclub@diu.edu.bd** and create a project (e.g. "DSC mail") under the diu.edu.bd organisation.
+2. **Enable the Gmail API.** APIs & Services → Library → "Gmail API" → **Enable**.
+3. **Set up the consent screen.** APIs & Services → OAuth consent screen (Google Auth Platform → Branding/Audience):
+   - User type **Internal**: only diu.edu.bd accounts, no Google review, and refresh tokens don't expire after 7 days.
+   - App name "DSC DIU mail", support email dsclub@diu.edu.bd.
+   - Under Data access, add the scope `https://mail.google.com/`.
+4. **Create the client.** Credentials → **Create credentials → OAuth client ID** → Application type **Desktop app** → name "DSC mail sender" → Create. Copy the **Client ID** and **Client secret**.
+5. **If the Workspace restricts third-party apps**, a diu.edu.bd admin must allow the client: admin.google.com → Security → Access and data control → API controls → **Manage third-party app access** → Configure new app → paste the Client ID → **Trusted**. Ask the university IT office if you aren't an admin.
+6. **Get the refresh token.** In the project folder run `npm run gmail:token`:
+   - Paste the client ID and secret when asked (or set `GMAIL_CLIENT_ID`/`GMAIL_CLIENT_SECRET` in `.env.local` first).
+   - A browser opens. Sign in as **dsclub@diu.edu.bd** and allow access.
+   - The terminal prints `GMAIL_REFRESH_TOKEN=…` and confirms the account. Nothing is saved to disk.
+7. **Fill in `.env.local`:**
+   ```
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=465
+   SMTP_USER=dsclub@diu.edu.bd
+   MAIL_FROM="Data Science Club DIU <dsclub@diu.edu.bd>"
+   GMAIL_CLIENT_ID=…
+   GMAIL_CLIENT_SECRET=…
+   GMAIL_REFRESH_TOKEN=…
+   ```
+   Leave `SMTP_PASS` empty, then restart `npm run dev`.
+8. **Check it works.** /admin/settings → **Check SMTP login** should say "logged in as dsclub@diu.edu.bd (Gmail OAuth2)". Then **Send test email to me**.
+9. **Production.** Add the same values in Vercel → Project → Settings → Environment Variables (Production, and Preview if wanted) and redeploy.
+10. **If it later says `invalid_grant`**, the token was revoked (password change, removed at myaccount.google.com/permissions, admin action). Run step 6 again and update `GMAIL_REFRESH_TOKEN` in both places.

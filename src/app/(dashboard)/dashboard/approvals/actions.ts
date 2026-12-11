@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { assertPermission } from "@/lib/auth";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
+import { devSendNote, sendQueuedNowInDev } from "@/lib/mail-cron";
 import { onMemberApproved, onMemberRejected } from "@/lib/member-events";
 import { createClient } from "@/lib/supabase/server";
 
@@ -30,10 +31,13 @@ export async function approveAction(memberId: string): Promise<ActionResult> {
     console.error("[approvals] card/email failed:", e instanceof Error ? e.message : e);
     return false;
   });
+  const dev = followUp ? await sendQueuedNowInDev() : null; // dev only: don't wait for the cron job
   revalidatePath("/dashboard/approvals");
   return {
     ok: true,
-    message: followUp ? `Approved as ${code}. Welcome email queued.` : `Approved as ${code}. The ID card couldn't be generated; regenerate it from Admin → Members.`,
+    message: followUp
+      ? `Approved as ${code}. Welcome email ${devSendNote(dev)}.`
+      : `Approved as ${code}. The ID card or welcome email couldn't be prepared; see the server log, then regenerate the card from Admin → Members.`,
   };
 }
 
@@ -47,6 +51,7 @@ export async function rejectAction(memberId: string, reason: string): Promise<Ac
   const { error } = await supabase.rpc("reject_member", { p_member: memberId, p_reason: r });
   if (error) return { ok: false, message: friendlyDbError(error) };
   await onMemberRejected(memberId, r).catch((e: unknown) => console.error("[approvals] rejection email failed:", e instanceof Error ? e.message : e));
+  await sendQueuedNowInDev();
   revalidatePath("/dashboard/approvals");
   return { ok: true, message: "Application rejected. The applicant will be emailed the reason." };
 }

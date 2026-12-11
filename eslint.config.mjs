@@ -15,7 +15,10 @@ const eslintConfig = [
     ignores: [
       "node_modules/**",
       ".next/**",
+      ".next-dev/**",
+      ".next-dev-webpack/**",
       ".next-e2e/**",
+      ".next-e2e-dev/**",
       "out/**",
       "build/**",
       "next-env.d.ts",

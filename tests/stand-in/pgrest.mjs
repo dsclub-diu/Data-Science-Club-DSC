@@ -6,6 +6,8 @@
 //         Bearer test-secret     -> service_role (bypasses RLS)
 //         otherwise              -> anon
 // Test hooks: GET /__session?uid=, POST /__sql {sql, params}, GET /__users
+// Fake Google token endpoint for Gmail OAuth2: POST /__oauth/token (refresh_token grant);
+//   POST /__oauth/mode {"mode":"ok"|"invalid_grant"|"unauthorized_client"} switches its answer.
 import http from "node:http";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
@@ -25,9 +27,10 @@ create table auth.users (id uuid primary key default gen_random_uuid(), email te
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 grant execute on function auth.uid() to anon, authenticated, service_role;
 grant usage on schema public to anon, authenticated, service_role;
-alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
-alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
-alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+-- Like current Supabase projects: new public objects are NOT granted to service_role by default (019 does it).
+alter default privileges in schema public grant all on tables to anon, authenticated;
+alter default privileges in schema public grant all on functions to anon, authenticated;
+alter default privileges in schema public grant all on sequences to anon, authenticated;
 create schema storage; grant usage on schema storage to anon, authenticated, service_role;
 create table storage.buckets (id text primary key, name text not null, public boolean default false, file_size_limit bigint, allowed_mime_types text[]);
 create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets(id), name text, owner uuid default auth.uid(), unique (bucket_id, name));
@@ -304,6 +307,7 @@ const authUser = async (sub) => {
   return r && { id: r.id, aud: "authenticated", role: "authenticated", email: r.email, app_metadata: { provider: "google" }, user_metadata: r.raw_user_meta_data, created_at: "2026-01-01T00:00:00Z" };
 };
 
+let oauthMode = "ok", oauthCalls = 0;
 http.createServer(async (req, res) => {
   // CORS like Supabase: browser clients call Storage/REST directly.
   res.setHeader("access-control-allow-origin", req.headers.origin ?? "*");
@@ -325,6 +329,16 @@ http.createServer(async (req, res) => {
       return json(200, await serial(async () => params?.length ? (await db.query(sql, params)).rows : ((await db.exec(sql)).at(-1)?.rows ?? [])));
     }
     if (u.pathname === "/__files") return json(200, [...files.keys()]);
+    if (u.pathname === "/__oauth/mode") { oauthMode = JSON.parse((await readBody(req)).toString()).mode; return json(200, { mode: oauthMode }); }
+    if (u.pathname === "/__oauth/token") {
+      const p = new URLSearchParams((await readBody(req)).toString());
+      oauthCalls++;
+      if (p.get("grant_type") !== "refresh_token" || !p.get("refresh_token") || !p.get("client_id") || !p.get("client_secret")) return json(400, { error: "invalid_request" });
+      if (oauthMode === "invalid_grant") return json(400, { error: "invalid_grant", error_description: "Token has been expired or revoked." });
+      if (oauthMode === "unauthorized_client") return json(401, { error: "unauthorized_client", error_description: "Unauthorized" });
+      return json(200, { access_token: `ya29.e2e-${oauthCalls}`, expires_in: 3599, scope: "https://mail.google.com/", token_type: "Bearer" });
+    }
+    if (u.pathname === "/__oauth/calls") return json(200, { calls: oauthCalls, mode: oauthMode });
     if (u.pathname === "/auth/v1/user") {
       const w = who(req);
       if (w.role !== "authenticated") return json(401, { msg: "no session" });

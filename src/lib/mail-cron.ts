@@ -1,6 +1,7 @@
 import "server-only";
 import { dailyLimit, enqueueEmails, PRIORITY, type QueuedAttachment } from "@/lib/email-queue";
 import { pendingDigestEmail } from "@/lib/email-templates";
+import { describeSmtpError } from "@/lib/mail-health";
 import { sendMail, type MailAttachment } from "@/lib/mailer";
 import { createAdminClient } from "@/lib/supabase/server";
 
@@ -41,7 +42,7 @@ export async function drainQueue(): Promise<DrainResult> {
       await sendMail({ to: m.to_address, subject: m.subject, html: m.html, text: m.text ?? undefined, attachments });
       sent++;
     } catch (e) {
-      err = e instanceof Error ? e.message : String(e);
+      err = describeSmtpError(e); // code + server reply + hint, shown on /admin/settings
       failed++;
       console.error(`[mail-cron] #${m.id} failed:`, err);
     }
@@ -98,4 +99,27 @@ async function maybeQueueDigest(admin: ReturnType<typeof createAdminClient>): Pr
   const content = pendingDigestEmail({ rows, fee });
   const to = ((recipients ?? []) as { email: string }[]).map((r) => r.email).filter(Boolean);
   return enqueueEmails(to.map((email) => ({ ...content, to: email, kind: "digest" as const, priority: PRIORITY.digest })));
+}
+
+/**
+ * Development only: send what's queued right away instead of waiting for the
+ * cron job (e.g. the welcome email after an approval). Does nothing in
+ * production, where pg_cron drains the queue every 10 minutes.
+ */
+export async function sendQueuedNowInDev(): Promise<DrainResult | null> {
+  if (process.env.NODE_ENV !== "development") return null;
+  try {
+    const r = await drainQueue();
+    console.log(`[mail-cron] dev send: sent ${r.sent}, failed ${r.failed}`);
+    return r;
+  } catch (e) {
+    console.error("[mail-cron] dev send failed:", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+/** How the dev-mode send went, for action messages ("sent" / "couldn't be sent …" / "queued"). */
+export function devSendNote(r: DrainResult | null): string {
+  if (!r) return "queued";
+  return r.failed ? "couldn't be sent (see Admin → Settings for the SMTP error; it will retry)" : r.sent ? "sent" : "queued";
 }

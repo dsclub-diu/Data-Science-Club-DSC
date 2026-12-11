@@ -16,7 +16,10 @@
 
 # next.js
 /.next/
+/.next-dev/
+/.next-dev-webpack/
 /.next-e2e/
+/.next-e2e-dev/
 /out/
 
 # production

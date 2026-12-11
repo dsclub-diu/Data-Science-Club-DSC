@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Mail, Save, Send, Timer } from "lucide-react";
+import { Mail, PlugZap, Save, Send, Timer } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { runQueueNow, saveSessionSettings, saveSettings, sendTestEmail } from "@/app/(admin)/admin/settings/actions";
+import { checkSmtp, runQueueNow, saveSessionSettings, saveSettings, sendTestEmail } from "@/app/(admin)/admin/settings/actions";
 import { Button } from "@/components/ui/button";
 import type { ActionResult } from "@/lib/action-result";
 
@@ -15,6 +16,18 @@ export function SettingsForm({ settings, email }: { settings: { membership_fee: 
   const [name, setName] = useState(settings.bkash_account_name);
   const [idle, setIdle] = useState(String(settings.idle_timeout_minutes));
   const [pending, start] = useTransition();
+  const router = useRouter();
+  // Email results stay on screen (SMTP errors are long and need reading, not a 4-second toast).
+  const [mailResult, setMailResult] = useState<ActionResult | null>(null);
+  // Plain state, not the transition: an async transition that ends in router.refresh() can
+  // stay "pending" after everything has finished, which left these buttons disabled.
+  const [mailBusy, setMailBusy] = useState(false);
+  const runMail = async (fn: () => Promise<ActionResult>) => {
+    setMailBusy(true); setMailResult(null);
+    const r = await fn().catch((e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : "Failed." }));
+    setMailResult(r); setMailBusy(false);
+    router.refresh(); // update "Email delivery" below
+  };
   const run = (fn: () => Promise<ActionResult>) => start(async () => {
     const r = await fn();
     if (r.ok) toast.success(r.message ?? "Done"); else toast.error(r.message);
@@ -48,11 +61,21 @@ export function SettingsForm({ settings, email }: { settings: { membership_fee: 
       </section>
       <section className="glass rounded-2xl p-6" aria-labelledby="test-heading">
         <h2 id="test-heading" className="text-lg font-semibold">Email</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Send a test message to {email} through the queue to check SMTP.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Check the SMTP login, or send a test message to {email} right away (not through the queue) to see the server&apos;s exact reply.</p>
         <div className="mt-4 flex flex-wrap gap-2">
-          <Button variant="outline" disabled={pending} onClick={() => run(sendTestEmail)}><Mail aria-hidden /> Send test email to me</Button>
-          <Button variant="outline" disabled={pending} onClick={() => run(runQueueNow)}><Send aria-hidden /> Send queued mail now</Button>
+          <Button variant="outline" disabled={pending || mailBusy} onClick={() => runMail(checkSmtp)}><PlugZap aria-hidden /> Check SMTP login</Button>
+          <Button variant="outline" disabled={pending || mailBusy} onClick={() => runMail(sendTestEmail)}><Mail aria-hidden /> Send test email to me</Button>
+          <Button variant="outline" disabled={pending || mailBusy} onClick={() => runMail(runQueueNow)}><Send aria-hidden /> Send queued mail now</Button>
         </div>
+        {mailResult && (
+          <p
+            role={mailResult.ok ? "status" : "alert"}
+            data-testid="mail-result"
+            className={`mt-4 break-words rounded-xl border p-3 font-mono text-xs ${mailResult.ok ? "border-brand-green/50 bg-brand-green/10" : "border-destructive/40 bg-destructive/5 text-destructive"}`}
+          >
+            {mailResult.message}
+          </p>
+        )}
       </section>
     </>
   );

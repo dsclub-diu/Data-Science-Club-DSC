@@ -100,6 +100,49 @@ export async function issueWelcome(memberId: string): Promise<boolean> {
   return hasCard;
 }
 
+export const RESEND_WELCOME_MINUTES = 10;
+
+export type ResendWelcomeResult =
+  | { ok: true; to: string; memberCode: string; hasCard: boolean }
+  | { ok: false; reason: "not_active" | "no_email" }
+  | { ok: false; reason: "too_soon"; retryInMinutes: number };
+
+/**
+ * Queue the welcome email again for an active member, with their current ID
+ * card attached. The card is only redrawn if its data changed; the QR/verify
+ * code is never changed. At most once per RESEND_WELCOME_MINUTES per member
+ * (counting the original welcome after approval). Callers check permissions.
+ */
+export async function resendWelcome(memberId: string): Promise<ResendWelcomeResult> {
+  const src = await loadSource(memberId);
+  if (!src || src.status !== "active") return { ok: false, reason: "not_active" };
+  if (!src.email) return { ok: false, reason: "no_email" };
+
+  const admin = createAdminClient();
+  const since = new Date(Date.now() - RESEND_WELCOME_MINUTES * 60_000).toISOString();
+  const { data: recent, error } = await admin.from("email_queue").select("created_at")
+    .eq("kind", "welcome").eq("to_address", src.email).gte("created_at", since)
+    .order("created_at", { ascending: false }).limit(1);
+  if (error) throw new Error(`[id-card] welcome rate check failed: ${error.message}`);
+  if (recent?.length) {
+    const next = new Date(recent[0]!.created_at as string).getTime() + RESEND_WELCOME_MINUTES * 60_000;
+    return { ok: false, reason: "too_soon", retryInMinutes: Math.max(1, Math.ceil((next - Date.now()) / 60_000)) };
+  }
+
+  let hasCard = false;
+  try {
+    hasCard = await ensureCard(memberId); // same verify code: the QR on the card doesn't change
+  } catch (e) {
+    console.error("[id-card] card for welcome resend failed:", e instanceof Error ? e.message : e);
+  }
+  await enqueueEmail({
+    ...welcomeEmail({ name: src.data.name, memberCode: src.data.memberCode, status: "active", hasCard }),
+    to: src.email, kind: "welcome", priority: PRIORITY.transactional,
+    attachments: hasCard ? [attachment(memberId, src.data.memberCode)] : [],
+  });
+  return { ok: true, to: src.email, memberCode: src.data.memberCode, hasCard };
+}
+
 /** Regenerate (if needed) and email the card again. */
 export async function emailCard(memberId: string, reason: string): Promise<boolean> {
   const ok = await ensureCard(memberId);

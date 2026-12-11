@@ -1,25 +1,27 @@
 "use client";
 
 import { useEffect, useId, useState, useTransition } from "react";
-import { CalendarX, Search, Trash2, UserPlus, X } from "lucide-react";
+import { CalendarX, Search, Trash2, UserPlus, UserRoundPlus, X } from "lucide-react";
 import { toast } from "sonner";
-import { assignTerm, deleteTerm, endTerm, searchCandidates, type Candidate } from "@/app/(admin)/admin/committee/actions";
+import { addPersonAndAssign, assignTerm, deleteTerm, endTerm, searchCandidates, type Candidate } from "@/app/(admin)/admin/committee/actions";
+import { CommitteePeople, emptyPerson, PersonFieldsForm, toInput, type CommitteePerson, type PersonFields } from "@/components/admin/committee-people";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { ActionResult } from "@/lib/action-result";
 import { formatCalendarDate } from "@/lib/event-format";
 import { cn } from "@/lib/utils";
 
 export type AdminTerm = {
-  id: string; member_id: string; full_name: string | null; email: string | null; position_id: string; position_name: string;
+  id: string; member_id: string | null; committee_person_id: string | null; full_name: string | null; email: string | null; position_id: string; position_name: string;
   tier: number; position_active: boolean; term_label: string; start_date: string; end_date: string | null; is_current: boolean; can_edit: boolean;
 };
 type Pos = { id: string; name: string; tier: number; active: boolean };
 
 const field = "w-full rounded-lg border border-input bg-background/60 px-3 py-2 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/40";
 
-export function CommitteeManager({ terms, positions, isSuperAdmin, defaultLabel, today }: {
-  terms: AdminTerm[]; positions: Pos[]; isSuperAdmin: boolean; defaultLabel: string; today: string;
+export function CommitteeManager({ terms, people, positions, isSuperAdmin, defaultLabel, today }: {
+  terms: AdminTerm[]; people: CommitteePerson[]; positions: Pos[]; isSuperAdmin: boolean; defaultLabel: string; today: string;
 }) {
   const uid = useId();
   const [pending, start] = useTransition();
@@ -31,18 +33,28 @@ export function CommitteeManager({ terms, positions, isSuperAdmin, defaultLabel,
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState("");
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [searched, setSearched] = useState("");
+  const [adding, setAdding] = useState<PersonFields | null>(null);
   const run = (fn: () => Promise<ActionResult>, after?: () => void) => start(async () => {
     const r = await fn();
     if (r.ok) { toast.success(r.message ?? "Saved"); after?.(); } else toast.error(r.message, { duration: 8000 });
   });
 
   useEffect(() => {
-    if (person || query.trim().length < 2) { setResults([]); return; }
-    const t = setTimeout(async () => setResults(await searchCandidates(query)), 250);
+    if (person || query.trim().length < 2) { setResults([]); setSearched(""); return; }
+    const t = setTimeout(async () => { const r = await searchCandidates(query); setResults(r); setSearched(query); }, 250);
     return () => clearTimeout(t);
   }, [query, person]);
 
   const groups = [...new Set(terms.map((t) => t.term_label))];
+  const typed = query.trim();
+  const noMatch = !person && typed.length >= 2 && searched === query && results.length === 0;
+  const resetForm = () => { setPerson(null); setQuery(""); setPositionId(""); setEndDate(""); };
+  const positionOptions = positions.map((p) => (
+    <option key={p.id} value={p.id} disabled={(p.tier <= 2 && !isSuperAdmin)}>
+      {p.name}{!p.active ? " (retired)" : ""}{p.tier <= 2 && !isSuperAdmin ? " (super admin)" : ""}
+    </option>
+  ));
 
   return (
     <>
@@ -51,14 +63,14 @@ export function CommitteeManager({ terms, positions, isSuperAdmin, defaultLabel,
         <form className="grid gap-4 md:grid-cols-6" onSubmit={(e) => {
           e.preventDefault();
           if (!person) return toast.error("Pick a person first.");
-          run(() => assignTerm({ member_id: person.id, position_id: positionId, term_label: label, start_date: startDate, end_date: endDate || null }),
-            () => { setPerson(null); setQuery(""); setPositionId(""); setEndDate(""); });
+          const holder = person.kind === "person" ? { committee_person_id: person.id } : { member_id: person.id };
+          run(() => assignTerm({ ...holder, position_id: positionId, term_label: label, start_date: startDate, end_date: endDate || null }), resetForm);
         }}>
           <div className="relative space-y-1.5 md:col-span-3">
             <label htmlFor={`${uid}-q`} className="text-sm font-medium">Person</label>
             {person ? (
               <div className="flex items-center justify-between gap-2 rounded-lg border border-brand-green/50 bg-brand-green/10 px-3 py-2 text-sm">
-                <span className="truncate"><strong>{person.full_name ?? person.email}</strong> <span className="text-muted-foreground">{person.member_code ?? person.email}</span></span>
+                <span className="truncate"><strong>{person.full_name ?? person.email}</strong> <span className="text-muted-foreground">{person.kind === "person" ? "No account" : person.member_code ?? person.email}</span></span>
                 <Button type="button" size="icon" variant="ghost" className="size-6" aria-label="Clear person" onClick={() => setPerson(null)}><X aria-hidden /></Button>
               </div>
             ) : (
@@ -66,18 +78,27 @@ export function CommitteeManager({ terms, positions, isSuperAdmin, defaultLabel,
                 <div className="relative">
                   <Search className="absolute top-2.5 left-3 size-4 text-muted-foreground" aria-hidden />
                   <input id={`${uid}-q`} className={cn(field, "pl-9")} placeholder="Name, email, member code or student ID" value={query}
-                    onChange={(e) => setQuery(e.target.value)} autoComplete="off" role="combobox" aria-expanded={results.length > 0} aria-controls={`${uid}-results`} />
+                    onChange={(e) => setQuery(e.target.value)} autoComplete="off" role="combobox" aria-expanded={results.length > 0 || noMatch} aria-controls={`${uid}-results`} />
                 </div>
-                {results.length > 0 && (
+                {(results.length > 0 || noMatch) && (
                   <ul id={`${uid}-results`} role="listbox" className="absolute z-20 mt-1 max-h-72 w-full overflow-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
                     {results.map((c) => (
-                      <li key={c.id} role="option" aria-selected={false}>
+                      <li key={`${c.kind}-${c.id}`} role="option" aria-selected={false}>
                         <button type="button" className="flex w-full flex-col rounded-md px-3 py-2 text-left text-sm hover:bg-accent" onClick={() => setPerson(c)}>
-                          <span className="font-medium">{c.full_name ?? c.email}</span>
-                          <span className="text-xs text-muted-foreground">{[c.member_code, c.status, c.email].filter(Boolean).join(" · ")}</span>
+                          <span className="font-medium">{c.full_name ?? c.email}{c.kind === "person" && <Badge variant="outline" className="ml-2 align-middle">No account</Badge>}</span>
+                          <span className="text-xs text-muted-foreground">
+                            {(c.kind === "person" ? [c.department, c.batch && `Batch ${c.batch}`, c.email] : [c.member_code, c.status, c.email]).filter(Boolean).join(" · ") || "No details"}
+                          </span>
                         </button>
                       </li>
                     ))}
+                    {noMatch && (
+                      <li role="option" aria-selected={false}>
+                        <button type="button" className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-accent" onClick={() => setAdding(emptyPerson(typed))}>
+                          <UserRoundPlus className="size-4" aria-hidden /> Add &lsquo;{typed}&rsquo; without an account
+                        </button>
+                      </li>
+                    )}
                   </ul>
                 )}
               </>
@@ -87,11 +108,7 @@ export function CommitteeManager({ terms, positions, isSuperAdmin, defaultLabel,
             <label htmlFor={`${uid}-pos`} className="text-sm font-medium">Position</label>
             <select id={`${uid}-pos`} className={field} value={positionId} onChange={(e) => setPositionId(e.target.value)} required>
               <option value="">Choose…</option>
-              {positions.map((p) => (
-                <option key={p.id} value={p.id} disabled={(p.tier <= 2 && !isSuperAdmin)}>
-                  {p.name}{!p.active ? " (retired)" : ""}{p.tier <= 2 && !isSuperAdmin ? " (super admin)" : ""}
-                </option>
-              ))}
+              {positionOptions}
             </select>
           </div>
           <div className="space-y-1.5 md:col-span-2">
@@ -112,6 +129,40 @@ export function CommitteeManager({ terms, positions, isSuperAdmin, defaultLabel,
         </form>
       </section>
 
+      <Dialog open={!!adding} onOpenChange={(o) => { if (!o) setAdding(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add without an account</DialogTitle>
+            <DialogDescription>
+              For people who never signed up, e.g. earlier committees. They show on the public committee pages like members; the email stays private.
+              If they sign up later, link them from &ldquo;People without an account&rdquo;.
+            </DialogDescription>
+          </DialogHeader>
+          {adding && (
+            <form className="space-y-4" onSubmit={(e) => {
+              e.preventDefault();
+              if (!positionId) return toast.error("Choose a position first.");
+              run(() => addPersonAndAssign(toInput(adding), { position_id: positionId, term_label: label, start_date: startDate, end_date: endDate || null }),
+                () => { setAdding(null); resetForm(); });
+            }}>
+              <PersonFieldsForm v={adding} set={setAdding} />
+              <div className="space-y-1.5">
+                <label htmlFor={`${uid}-add-pos`} className="text-sm font-medium">Position</label>
+                <select id={`${uid}-add-pos`} className={field} value={positionId} onChange={(e) => setPositionId(e.target.value)} required>
+                  <option value="">Choose…</option>
+                  {positionOptions}
+                </select>
+                <p className="text-xs text-muted-foreground">Term {label || "—"}, {startDate ? formatCalendarDate(startDate) : "—"} → {endDate ? formatCalendarDate(endDate) : "open"} (from the form).</p>
+              </div>
+              <DialogFooter>
+                <DialogClose asChild><Button type="button" variant="outline">Cancel</Button></DialogClose>
+                <Button type="submit" disabled={pending || adding.full_name.trim().length < 2 || !positionId}><UserPlus aria-hidden /> Add and assign</Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
       {groups.length === 0 ? (
         <p className="glass rounded-2xl p-10 text-center text-muted-foreground">No committee terms yet. Assign the first position above.</p>
       ) : groups.map((g) => (
@@ -121,7 +172,7 @@ export function CommitteeManager({ terms, positions, isSuperAdmin, defaultLabel,
             {terms.filter((t) => t.term_label === g).map((t) => (
               <li key={t.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm">
                 <div className="min-w-48 flex-1">
-                  <p className="font-medium">{t.full_name ?? t.email}</p>
+                  <p className="font-medium">{t.full_name ?? t.email}{t.committee_person_id && <Badge variant="outline" className="ml-2 align-middle text-[0.7rem]">No account</Badge>}</p>
                   <p className="text-xs text-muted-foreground">{t.position_name}{!t.position_active && " (retired)"}</p>
                 </div>
                 <p className="text-xs text-muted-foreground">{formatCalendarDate(t.start_date)} → {t.end_date ? formatCalendarDate(t.end_date) : "open"}</p>
@@ -146,6 +197,8 @@ export function CommitteeManager({ terms, positions, isSuperAdmin, defaultLabel,
           </ul>
         </section>
       ))}
+
+      <CommitteePeople people={people} />
     </>
   );
 }

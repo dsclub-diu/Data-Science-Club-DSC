@@ -5,9 +5,10 @@ import { z } from "zod";
 import { getSession } from "@/lib/auth";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
 import { logAudit } from "@/lib/audit-server";
-import { enqueueEmail, PRIORITY } from "@/lib/email-queue";
 import { testEmail } from "@/lib/email-templates";
 import { drainQueue } from "@/lib/mail-cron";
+import { describeSmtpError, mailAuthLabel, missingMailEnv } from "@/lib/mail-health";
+import { sendMail, verifySmtp } from "@/lib/mailer";
 import { normalizeBdPhone } from "@/lib/membership";
 import { createClient } from "@/lib/supabase/server";
 
@@ -54,12 +55,39 @@ export async function saveSessionSettings(input: z.input<typeof sessionSchema>):
   return { ok: true, message: `Idle sign-out set to ${p.data.idle_timeout_minutes} minutes.` };
 }
 
+/**
+ * Send a test message to yourself right now (not through the queue), so the
+ * exact SMTP reply comes back on this page.
+ */
 export async function sendTestEmail(): Promise<ActionResult> {
   const { user, profile } = await superAdmin();
   if (!user.email) return { ok: false, message: "Your account has no email address." };
-  await enqueueEmail({ ...testEmail({ name: profile?.full_name ?? null }), to: user.email, kind: "test", priority: PRIORITY.transactional, createdBy: user.id });
-  await logAudit(user.id, "settings.test_email", { to: user.email });
-  return { ok: true, message: `Queued for ${user.email}. It goes out on the next queue run (or press “Send queued mail now”).` };
+  const missing = missingMailEnv();
+  if (missing.length) return { ok: false, message: `Not sent: ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} empty in the server environment.` };
+  try {
+    const mail = testEmail({ name: profile?.full_name ?? null });
+    const info = await sendMail({ to: user.email, subject: mail.subject, html: mail.html, text: mail.text });
+    await logAudit(user.id, "settings.test_email", { to: user.email, ok: true }).catch(() => {});
+    return { ok: true, message: `Sent to ${user.email}. SMTP replied: ${info.response ?? "OK"}` };
+  } catch (e) {
+    const error = `(${mailAuthLabel()}) ${describeSmtpError(e)}`;
+    console.error("[settings] test email failed:", error);
+    await logAudit(user.id, "settings.test_email", { to: user.email, ok: false, error }).catch(() => {});
+    return { ok: false, message: `SMTP error: ${error}` };
+  }
+}
+
+/** Log in to the SMTP server without sending anything. */
+export async function checkSmtp(): Promise<ActionResult> {
+  await superAdmin();
+  const missing = missingMailEnv();
+  if (missing.length) return { ok: false, message: `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} empty in the server environment.` };
+  try {
+    await verifySmtp();
+    return { ok: true, message: `Connected to ${process.env.SMTP_HOST || "smtp.gmail.com"}:${process.env.SMTP_PORT || 465} and logged in as ${process.env.SMTP_USER} (${mailAuthLabel()}).` };
+  } catch (e) {
+    return { ok: false, message: `SMTP error (${mailAuthLabel()}): ${describeSmtpError(e)}` };
+  }
 }
 
 export async function runQueueNow(): Promise<ActionResult> {

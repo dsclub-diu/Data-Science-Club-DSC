@@ -3,7 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { assertPermission } from "@/lib/auth";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
-import { emailCard, ensureCard } from "@/lib/id-card-server";
+import { logAudit } from "@/lib/audit-server";
+import { emailCard, ensureCard, resendWelcome, RESEND_WELCOME_MINUTES } from "@/lib/id-card-server";
+import { devSendNote, sendQueuedNowInDev } from "@/lib/mail-cron";
 import { memberDetailsSchema, monthToDate, type MemberDetailsInput } from "@/lib/membership";
 import { createClient } from "@/lib/supabase/server";
 
@@ -61,6 +63,32 @@ export async function regenerateCards(list: string[], newCode: boolean): Promise
   revalidatePath("/admin/members");
   const msg = newCode ? `New QR code issued and emailed for ${plural(done, "member")}.` : `Regenerated ${plural(done, "card")}.`;
   return done || !skipped ? { ok: true, message: skipped ? `${msg} ${skipped} skipped (not active/alumni).` : msg } : { ok: false, message: "No cards regenerated: only active and alumni members have cards." };
+}
+
+/**
+ * Queue the welcome email again (current ID card attached, same QR code).
+ * members.edit or super admin; once per 10 minutes per member; audited.
+ */
+export async function resendWelcomeEmail(memberId: string): Promise<ActionResult> {
+  const { user } = await assertPermission("members.edit"); // super admins pass every permission
+  if (!UUID.test(memberId)) return { ok: false, message: "Unknown member." };
+  try {
+    const r = await resendWelcome(memberId);
+    if (!r.ok) {
+      if (r.reason === "too_soon") return { ok: false, message: `A welcome email was sent to this member less than ${RESEND_WELCOME_MINUTES} minutes ago. Try again in ${r.retryInMinutes} min.` };
+      if (r.reason === "no_email") return { ok: false, message: "This member's account has no email address." };
+      return { ok: false, message: "Only active members can be sent the welcome email." };
+    }
+    await logAudit(user.id, "members.resend_welcome", { to: r.to, member_code: r.memberCode, card_attached: r.hasCard }, { table: "members", id: memberId });
+    const dev = await sendQueuedNowInDev(); // dev only, like approve
+    return {
+      ok: true,
+      message: `Welcome email ${devSendNote(dev)} for ${r.memberCode}${r.hasCard ? ", ID card attached" : " (no card attached: it couldn't be drawn)"}.`,
+    };
+  } catch (e) {
+    console.error("[admin/members] resend welcome failed:", e instanceof Error ? e.message : e);
+    return { ok: false, message: "Couldn't queue the welcome email. Admin → Settings → Email delivery shows why." };
+  }
 }
 
 /** Correct student ID, department, batch or graduation month (admin_update_member, migration 014). */

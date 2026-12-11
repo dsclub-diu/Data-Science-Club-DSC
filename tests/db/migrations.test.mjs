@@ -9,14 +9,13 @@ const dir = process.argv[2] ?? resolve(dirname(fileURLToPath(import.meta.url)), 
 const db = new PGlite();
 // Minimal Supabase auth stand-in
 await db.exec(`
-create role anon; create role authenticated; create role service_role;
+create role anon; create role authenticated; create role service_role bypassrls;
 create schema auth; grant usage on schema auth to anon, authenticated, service_role;
 create table auth.users (id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb default '{}');
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 grant execute on function auth.uid() to anon, authenticated, service_role;
 grant usage on schema public to anon, authenticated, service_role;
-alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
-alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+-- Like current Supabase projects: no automatic grants on new public objects. Migrations grant what each role needs (019: service_role).
 -- Minimal Supabase storage stand-in
 create schema storage; grant usage on schema storage to anon, authenticated, service_role;
 create table storage.buckets (id text primary key, name text not null, public boolean default false, file_size_limit bigint, allowed_mime_types text[]);
@@ -710,6 +709,110 @@ await throws("member can't upload a card", () => as(mk.m1, () => q(`insert into 
   ok("members still work after drop", (await as(c, () => q(`select count(*)::int n from members`)))[0].n >= 1);
   await db.exec(readFileSync(`${dir}/${readdirSync(dir).sort().find((f) => LATE.test(f))}`, "utf8"));
   ok("017 re-run is a no-op", (await q(`select count(*)::int n from audit_log where action='membership_applications.archived'`))[0].n === 1);
+}
+
+// --- 019: service_role (secret key) can use every public table, sequence and function
+{
+  const tables = (await q(`select tablename from pg_tables where schemaname='public' order by 1`)).map((r) => r.tablename);
+  const missing = (await q(`select c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace
+     where n.nspname='public' and c.relkind in ('r','v','p')
+       and not (has_table_privilege('service_role', c.oid, 'select') and (c.relkind='v' or has_table_privilege('service_role', c.oid, 'insert,update,delete')))`)).map((r) => r.relname);
+  ok(`019: service_role has table privileges on all ${tables.length} tables + views (missing: ${missing.join(",") || "none"})`, tables.length > 10 && missing.length === 0);
+  const noExec = (await q(`select p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+     where n.nspname='public' and not has_function_privilege('service_role', p.oid, 'execute')`)).map((r) => r.proname);
+  ok(`019: service_role can execute every public function (missing: ${noExec.join(",") || "none"})`, noExec.length === 0);
+  await db.exec("set role service_role");
+  try {
+    ok("019: service_role reads members + email_queue", Array.isArray(await q(`select id from members limit 1`)) && Array.isArray(await q(`select id from email_queue limit 1`)));
+    const qid = (await q(`insert into email_queue (to_address, subject, html, kind) values ('t@x.test','s','<p>h</p>','test') returning id`))[0].id;
+    ok("019: service_role queues + updates mail", qid > 0 && (await q(`update email_queue set last_error='x' where id=$1 returning id`, [qid])).length === 1);
+    await q(`delete from email_queue where id=$1`, [qid]);
+    await q(`select public.current_position_of($1)`, [c]);
+    ok("019: service_role calls current_position_of (revoked from public)", true);
+    await throws("019: audit_log still append-only for service_role", () => q(`delete from audit_log`), /append-only|not allowed|immutable/i);
+  } catch (err) { ok(`019: service_role access -> ${err.message}`, false); }
+  finally { await db.exec("reset role"); }
+  ok("019: anon still can't read email_queue", !(await q(`select has_table_privilege('anon','public.email_queue','select') x`))[0].x);
+  ok("019: authenticated still can't read email_queue", !(await q(`select has_table_privilege('authenticated','public.email_queue','select') x`))[0].x);
+  await db.exec(`create table public.zz_future (id int)`);
+  ok("019: tables created later are granted to service_role", (await q(`select has_table_privilege('service_role','public.zz_future','select,insert') x`))[0].x);
+  await db.exec(`drop table public.zz_future`);
+}
+
+// --- 020: committee members without an account (committee_people)
+{
+  const asC = (s, p) => as(c, () => q(s, p));
+  await throws("020: non-manager can't add a name-only person", () => as(b, () => q(`insert into committee_people (full_name) values ('Rahim Uddin')`)), /row-level security/);
+  await throws("020: anon can't add a name-only person", () => as(null, () => q(`insert into committee_people (full_name) values ('Rahim Uddin')`)), /permission denied/);
+  const rahim = (await asC(`insert into committee_people (full_name, department, batch, email) values ('Rahim Uddin','CSE','55','rahim@old.test') returning id`))[0].id;
+  ok("020: manager adds a name-only person (created_by = them)", (await q(`select created_by from committee_people where id=$1`, [rahim]))[0].created_by === c);
+  ok("020: insert audit-logged", (await q(`select count(*)::int n from audit_log where action='committee_people.insert' and target_id=$1 and actor_id=$2`, [rahim, c]))[0].n === 1);
+  await throws("020: name required", () => asC(`insert into committee_people (full_name) values (' ')`), /check/);
+  await throws("020: photo must be http(s)", () => asC(`insert into committee_people (full_name, photo_url) values ('X Y','javascript:alert(1)')`), /check/);
+  await throws("020: term needs exactly one holder (none)", () => q(`insert into committee_terms (position_id, term_label) values ($1,'x')`, [pos["HR Secretary"]]), /committee_terms_one_holder/);
+  await throws("020: term needs exactly one holder (both)", () => q(`insert into committee_terms (member_id, committee_person_id, position_id, term_label) values ($1,$2,$3,'x')`, [e, rahim, pos["HR Secretary"]]), /committee_terms_one_holder/);
+  // past term for rahim (2023-24) via a manager
+  ok("020: manager assigns a term to a name-only person", (await asC(`insert into committee_terms (committee_person_id, position_id, term_label, start_date, end_date) values ($1,$2,'2023-24','2023-07-01','2024-06-30') returning id`, [rahim, pos["HR Secretary"]])).length === 1);
+  await throws("020: manager can't give a name-only person a tier 1-2 term", () => asC(`insert into committee_terms (committee_person_id, position_id, term_label, start_date, end_date) values ($1,$2,'2019-20','2019-07-01','2020-06-30')`, [rahim, pos["Vice President"]]), /row-level security/);
+  await throws("020: President single holder counts name-only people", () => q(`insert into committee_terms (committee_person_id, position_id, term_label) values ($1,$2,'2026-27')`, [rahim, pos.President]), /already has 1/);
+  const pres = (await q(`insert into committee_terms (committee_person_id, position_id, term_label, start_date, end_date) values ($1,$2,'2018-19','2018-07-01','2019-06-30') returning id`, [rahim, pos.President]))[0].id;
+  await throws("020: ...and a member can't overlap a name-only President", () => q(`insert into committee_terms (member_id, position_id, term_label, start_date, end_date) values ($1,$2,'x','2019-01-01','2019-03-01')`, [e, pos.President]), /already has 1/);
+  // create with term in one call
+  const kar = (await asC(`select create_committee_person_with_term('Karim Sheikh', 'https://x.test/k.jpg', 'EEE', '52', '', $1, '2023-24', '2023-07-01', '2024-06-30') id`, [pos["Sports Secretary"]]))[0].id;
+  ok("020: create_committee_person_with_term adds person + term", (await q(`select count(*)::int n from committee_terms where committee_person_id=$1`, [kar]))[0].n === 1 && (await q(`select email from committee_people where id=$1`, [kar]))[0].email === null);
+  await throws("020: create_with_term is atomic (tier 2 refused, no orphan person)", () => asC(`select create_committee_person_with_term('Orphan Person', null, null, null, null, $1, 'x', '2015-01-01', '2015-02-01')`, [pos["Vice President"]]), /row-level security/);
+  ok("020: ...no orphan left behind", (await q(`select count(*)::int n from committee_people where full_name='Orphan Person'`))[0].n === 0);
+  await throws("020: non-manager can't call create_with_term", () => as(b, () => q(`select create_committee_person_with_term('Z Z', null, null, null, null, $1, 'x', '2015-01-01', null)`, [pos["HR Secretary"]])), /Not allowed/);
+  // public reads
+  const pub = await as(null, () => q(`select id, full_name, photo_url, department, batch from committee_people`));
+  ok("020: public sees term holders only", pub.some((r) => r.id === rahim) && pub.some((r) => r.id === kar));
+  await throws("020: public can't read email", () => as(null, () => q(`select email from committee_people`)), /permission denied/);
+  const lone = (await asC(`insert into committee_people (full_name) values ('No Term Yet') returning id`))[0].id;
+  ok("020: person without a term hidden from public", !(await as(null, () => q(`select id from committee_people`))).some((r) => r.id === lone));
+  ok("020: ...but visible to managers", (await asC(`select id from committee_people where id=$1`, [lone])).length === 1);
+  const past = await as(null, () => q(`select * from committee_by_term('2023-24')`));
+  const rr = past.find((r) => r.full_name === "Rahim Uddin");
+  ok("020: past committee tree shows the name-only person", rr && rr.position_name === "HR Secretary" && rr.department === "CSE" && rr.batch === "55" && rr.email === null && rr.phone === null);
+  ok("020: photo comes through as avatar_url", past.find((r) => r.full_name === "Karim Sheikh")?.avatar_url === "https://x.test/k.jpg");
+  ok("020: past_committee_terms counts them", (await as(null, () => q(`select people from past_committee_terms() where term_label='2023-24'`)))[0]?.people === 2);
+  const cur = (await q(`insert into committee_terms (committee_person_id, position_id, term_label) values ($1,$2,'2026-27') returning id`, [lone, pos["Research Secretary"]]))[0].id;
+  ok("020: current committee includes a name-only person", (await as(null, () => q(`select full_name from current_committee()`))).some((r) => r.full_name === "No Term Yet"));
+  ok("020: site_stats committee counts them", (await q(`select committee from site_stats()`))[0].committee >= 3);
+  // admin read models
+  const cand = await asC(`select * from committee_candidates('rahim')`);
+  ok("020: candidates include name-only people", cand.some((r) => r.id === rahim && r.kind === "person" && r.email === "rahim@old.test"));
+  ok("020: candidates still include members", (await asC(`select * from committee_candidates('dave')`)).some((r) => r.id === d && r.kind === "member"));
+  const adm = await asC(`select * from committee_terms_admin()`);
+  ok("020: committee_terms_admin shows name-only terms", adm.some((r) => r.committee_person_id === rahim && r.full_name === "Rahim Uddin" && r.member_id === null && r.can_edit === true));
+  ok("020: ...tier 1 name-only term is super admin only", adm.find((r) => r.id === pres)?.can_edit === false);
+  const ppl = await asC(`select * from committee_people_admin()`);
+  ok("020: committee_people_admin lists people + term counts", ppl.find((r) => r.id === rahim)?.terms === 2 && ppl.find((r) => r.id === lone)?.terms === 1);
+  await throws("020: committee_people_admin needs committee.manage", () => as(b, () => q(`select * from committee_people_admin()`)), /Not allowed/);
+  // edit + delete
+  ok("020: manager edits a name-only person", (await asC(`update committee_people set batch='56', linkedin_url='https://linkedin.com/in/rahim' where id=$1 returning id`, [rahim])).length === 1);
+  ok("020: edit audit-logged", (await q(`select count(*)::int n from audit_log where action='committee_people.update' and target_id=$1`, [rahim]))[0].n === 1);
+  ok("020: non-manager can't edit", (await as(b, () => q(`update committee_people set batch='1' where id=$1 returning id`, [rahim]))).length === 0);
+  await throws("020: delete blocked while they hold a term", () => asC(`delete from committee_people where id=$1`, [kar]), /still holds 1 committee term/);
+  await asC(`delete from committee_terms where committee_person_id=$1`, [kar]);
+  ok("020: delete allowed once terms are gone (audited)", (await asC(`delete from committee_people where id=$1 returning id`, [kar])).length === 1
+    && (await q(`select count(*)::int n from audit_log where action='committee_people.delete' and target_id=$1`, [kar]))[0].n === 1);
+  // storage
+  ok("020: manager uploads a committee photo to avatars/committee/", (await asC(`insert into storage.objects (bucket_id, name) values ('avatars','committee/p1.jpg') returning id`)).length === 1);
+  await throws("020: non-manager can't upload to avatars/committee/", () => as(b, () => q(`insert into storage.objects (bucket_id, name) values ('avatars','committee/p2.jpg')`)), /row-level security/);
+  // linking
+  await throws("020: non-manager can't link", () => as(b, () => q(`select link_committee_person($1,$2)`, [rahim, e])), /Not allowed/);
+  await throws("020: manager can't link a tier 1 term (super admin only)", () => asC(`select link_committee_person($1,$2)`, [rahim, e]), /Only a super admin/);
+  await throws("020: manager can't link onto own account", () => asC(`select link_committee_person($1,$2)`, [lone, c]), /your own account/);
+  ok("020: failed link changes nothing", (await q(`select count(*)::int n from committee_terms where committee_person_id=$1`, [rahim]))[0].n === 2);
+  ok("020: manager links a non-tier-1/2 person", (await asC(`select link_committee_person($1,$2) n`, [lone, e]))[0].n === 1);
+  ok("020: ...terms moved, person removed", (await q(`select count(*)::int n from committee_terms where id=$1 and member_id=$2 and committee_person_id is null`, [cur, e]))[0].n === 1
+    && (await q(`select count(*)::int n from committee_people where id=$1`, [lone]))[0].n === 0);
+  const lk = await q(`select actor_id, new_data from audit_log where action='committee_people.link' and target_id=$1`, [lone]);
+  ok("020: link audit-logged with the person snapshot", lk.length === 1 && lk[0].actor_id === c && lk[0].new_data.profile_id === e && lk[0].new_data.terms_moved === 1 && lk[0].new_data.person.full_name === "No Term Yet");
+  ok("020: super admin links the President", (await as(sam, () => q(`select link_committee_person($1,$2) n`, [rahim, e])))[0].n === 2);
+  ok("020: past tree now shows the account's name", (await as(null, () => q(`select full_name from committee_by_term('2023-24')`))).some((r) => r.full_name === "erin"));
+  await q(`delete from committee_terms where id in ($1,$2)`, [pres, cur]);
+  await q(`delete from committee_terms where member_id=$1 and term_label='2023-24'`, [e]);
 }
 
 // --- Inactive position grants nothing

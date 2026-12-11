@@ -1,4 +1,5 @@
-import { page, go, shot, text, ok, done, sql, id, sleep } from "./lib.mjs";
+import { page, go, shot, text, ok, done, sql, id, sleep, MODE } from "./lib.mjs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const clickBtn = async (p, scope, label) => {
   const h = await p.evaluateHandle((s, l) => [...document.querySelector(s).querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(l)), scope, label);
   await h.click();
@@ -20,8 +21,14 @@ await clickBtn(p, card(4), "Mark payment verified");
 await until(p, (sel) => document.querySelector(sel)?.innerText.includes("Verified by"), card(4));
 ok("toast after verify", (await p.evaluate(() => document.body.innerText)).includes("Payment marked as verified"));
 ok("verified by shown", (await text(p, card(4))).includes("Verified by Rakib Hasan"));
+writeFileSync("smtp-out.jsonl", "");
 await clickBtn(p, card(4), "Approve");
 await until(p, (sel) => !document.querySelector(sel), card(4));
+// Production: the welcome email waits for the cron job. Dev: it's sent right away.
+const welcome = (await sql(`select q.status, q.to_address from email_queue q join profiles p on p.email = q.to_address where q.kind='welcome' and p.id=$1`, [id(4)]))[0];
+const sinkHasWelcome = !!welcome && existsSync("smtp-out.jsonl") && readFileSync("smtp-out.jsonl", "utf8").includes(welcome.to_address);
+if (MODE === "dev") ok(`dev: welcome email sent right after approve (${welcome?.status})`, welcome?.status === "sent" && sinkHasWelcome);
+else ok(`prod: welcome email queued, not sent (${welcome?.status})`, welcome?.status === "pending" && !sinkHasWelcome);
 const m4 = (await sql(`select status, member_code from members where id=$1`, [id(4)]))[0];
 ok(`approved ${JSON.stringify(m4)}`, m4.status === "active" && m4.member_code === `DSC-${new Date().getFullYear()}-0031`);
 ok("approved card removed", !(await p.$(card(4))));

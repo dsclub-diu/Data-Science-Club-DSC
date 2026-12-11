@@ -11,6 +11,8 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const fixture = (name) => join(ROOT, "tests/e2e/fixtures", name);
 export const BASE = process.env.E2E_BASE ?? "http://localhost:3123";
 export const MOCK = process.env.MOCK ?? "http://127.0.0.1:54329";
+/** "dev" when the runner uses `next dev` (--dev), else "prod" (production build). */
+export const MODE = process.env.E2E_MODE ?? "prod";
 export const id = (n) => `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

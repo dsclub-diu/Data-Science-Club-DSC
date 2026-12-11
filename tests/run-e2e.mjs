@@ -32,7 +32,11 @@ const ENV = {
   NEXT_PUBLIC_SUPABASE_URL: MOCK,
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "test-publishable",
   SUPABASE_SECRET_KEY: "test-secret",
-  SMTP_HOST: "127.0.0.1", SMTP_PORT: String(SMTP_PORT), SMTP_USER: "x", SMTP_PASS: "x",
+  SMTP_HOST: "127.0.0.1", SMTP_PORT: String(SMTP_PORT), SMTP_USER: "dsclub@example.test",
+  // Gmail OAuth2 (what production uses), against the stand-in's fake token endpoint. SMTP_PASS is set
+  // too, to check that OAuth wins when both are configured.
+  GMAIL_CLIENT_ID: "e2e-client.apps.googleusercontent.com", GMAIL_CLIENT_SECRET: "e2e-client-secret",
+  GMAIL_REFRESH_TOKEN: "1//e2e-refresh-token", GMAIL_TOKEN_URL: `${MOCK}/__oauth/token`, SMTP_PASS: "x",
   MAIL_FROM: "DSC Test <no-reply@example.test>",
   CRON_SECRET: "test-cron-secret-0123456789",
   SITE_URL: BASE, DAILY_SEND_LIMIT: "450", DIGEST_HOUR_DHAKA: "0",
@@ -43,7 +47,8 @@ const args = process.argv.slice(2);
 const keep = args.includes("--keep");
 const dev = args.includes("--dev");
 const skipBuild = args.includes("--no-build");
-const DIST = ".next-e2e"; // separate from .next so a normal build/dev server is never affected
+// Own output folders: never .next (build) or .next-dev (npm run dev), so a running dev server is unaffected.
+const DIST = dev ? ".next-e2e-dev" : ".next-e2e";
 const filters = args.filter((a) => !a.startsWith("--"));
 const specs = readdirSync(E2E).filter((f) => /^\d\d-.*\.mjs$/.test(f)).sort()
   .filter((f) => !filters.length || filters.some((x) => f.includes(x)));
@@ -51,6 +56,11 @@ if (!specs.length) { console.error(`No spec matches ${filters.join(", ")}`); pro
 
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(join(OUT, "shots"), { recursive: true });
+
+// next build and next dev rewrite tsconfig.json/next-env.d.ts for the e2e distDir.
+// Snapshot them now and put them back after the build and when the run ends.
+const projectFiles = ["tsconfig.json", "next-env.d.ts"].map((f) => [join(ROOT, f), existsSync(join(ROOT, f)) ? readFileSync(join(ROOT, f)) : null]);
+function restoreProjectFiles() { for (const [f, data] of projectFiles) if (data) writeFileSync(f, data); }
 
 const children = new Set();
 function start(name, file, argv, { env = {}, cwd = OUT, readyText } = {}) {
@@ -78,7 +88,7 @@ function stop(child) {
   else try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
 }
 const stopAll = () => { for (const c of [...children]) stop(c); };
-process.on("SIGINT", () => { stopAll(); process.exit(130); });
+process.on("SIGINT", () => { stopAll(); restoreProjectFiles(); process.exit(130); });
 
 async function portFree(port) {
   try { await fetch(`http://127.0.0.1:${port}`, { signal: AbortSignal.timeout(1000) }); return false; } catch (e) { return e.cause?.code === "ECONNREFUSED"; }
@@ -94,7 +104,7 @@ async function startStandIn() {
 
 function runSpec(file) {
   return new Promise((res) => {
-    const child = spawn(process.execPath, [join(E2E, file)], { cwd: OUT, env: { ...process.env, E2E_BASE: BASE, MOCK }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [join(E2E, file)], { cwd: OUT, env: { ...process.env, E2E_BASE: BASE, MOCK, E2E_MODE: dev ? "dev" : "prod" }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     const onData = (d) => { out += d; process.stdout.write(d.toString().split("\n").filter((l) => l && !l.startsWith("PASS")).map((l) => `   ${l}\n`).join("")); };
     child.stdout.on("data", onData); child.stderr.on("data", onData);
@@ -118,10 +128,8 @@ try {
     console.log(`Starting next dev on :${NEXT_PORT} (first page compiles can take a minute)…`);
   } else if (!skipBuild) {
     console.log("Building the app with test env (next build, ~1–2 min)…");
-    // next build rewrites tsconfig.json/next-env.d.ts for its distDir; put them back afterwards.
-    const keepFiles = ["tsconfig.json", "next-env.d.ts"].map((f) => [join(ROOT, f), existsSync(join(ROOT, f)) ? readFileSync(join(ROOT, f)) : null]);
     const b = spawnSync(process.execPath, [nextBin, "build", "--turbopack"], { cwd: ROOT, env: nextEnv, encoding: "utf8" });
-    for (const [f, data] of keepFiles) if (data) writeFileSync(f, data);
+    restoreProjectFiles();
     writeFileSync(join(OUT, "build.log"), (b.stdout ?? "") + (b.stderr ?? ""));
     if (b.status !== 0) throw new Error("next build failed; see tests/.output/build.log");
   }
@@ -148,5 +156,6 @@ try {
   console.log(`Screenshots and logs: tests/.output/`);
   if (keep) console.log(`--keep: servers still running (app ${BASE}, stand-in ${MOCK}). Ctrl+C to stop.`);
   else stopAll();
+  restoreProjectFiles();
 }
 if (!keep) process.exit(results.every((r) => r.code === 0) ? 0 : 1);

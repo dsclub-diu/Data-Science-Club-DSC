@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
  * Resize an image in the browser (long edge ≤ maxPx, JPEG) and upload it to a
  * public bucket with the user's session (Storage RLS checks the permission).
  */
-export async function uploadImage(file: File, bucket: "gallery" | "event-covers", folder: string, maxPx: number) {
+export async function uploadImage(file: File, bucket: "gallery" | "event-covers" | "avatars", folder: string, maxPx: number) {
   if (!file.type.startsWith("image/")) throw new Error(`${file.name} isn't an image.`);
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, maxPx / Math.max(bitmap.width, bitmap.height));

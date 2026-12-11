@@ -1,4 +1,4 @@
-import { page, go, shot, text, ok, done, sql, id, sleep, BASE } from "./lib.mjs";
+import { page, go, shot, text, ok, done, sql, id, sleep, BASE, MOCK } from "./lib.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
 const toast = async (p, re, ms = 20000) => { try { await p.waitForFunction((s) => [...document.querySelectorAll("[data-sonner-toast]")].some((t) => new RegExp(s).test(t.innerText)), { timeout: ms }, re.source); return true; } catch { console.log("   toasts:", await p.evaluate(() => [...document.querySelectorAll("[data-sonner-toast]")].map((t) => t.innerText).join(" | "))); return false; } };
 const btn = (p, label, scope = "body") => p.evaluateHandle((s, l) => [...document.querySelector(s).querySelectorAll("button, [role=menuitem]")].find((b) => b.textContent.trim().startsWith(l)), scope, label);
@@ -112,9 +112,36 @@ await click(p, "Save", "form"); ok("settings saved", await toast(p, /Settings sa
 p = await page(3); await go(p, "/join"); ok("join shows new fee", (await text(p)).includes("৳210"));
 p = await page(1, { scheme: "light" }); await go(p, "/admin/settings");
 writeFileSync("smtp-out.jsonl", "");
-await click(p, "Send test email"); ok("test queued", await toast(p, /Queued for sam@x.test/));
-await click(p, "Send queued mail now"); ok("queue run", await toast(p, /Sent \d+/, 60000));
+// The email buttons stay disabled while an action runs.
+const mailButtonsReady = () => p.waitForFunction(() => [...document.querySelectorAll("section[aria-labelledby=test-heading] button")].every((b) => !b.disabled), { timeout: 60000 });
+const mailResult = async (re) => { try { await p.waitForFunction((src) => new RegExp(src).test(document.querySelector("[data-testid=mail-result]")?.textContent ?? ""), { timeout: 60000 }, re.source); return true; } catch { console.log("   mail-result:", await p.$eval("[data-testid=mail-result]", (e) => e.textContent).catch(() => "(none)")); return false; } };
+ok("email health: configured with Gmail OAuth2, no errors", (await text(p, "[data-testid=mail-health]")).includes("SMTP is configured (Gmail OAuth2)"));
+const oauth = (mode) => fetch(`${MOCK}/__oauth/mode`, { method: "POST", body: JSON.stringify({ mode }) });
+const tokenCalls = async () => (await (await fetch(`${MOCK}/__oauth/calls`)).json()).calls;
+const calls0 = await tokenCalls();
+await click(p, "Check SMTP login"); ok("SMTP login check (OAuth2) shown", await mailResult(/Connected to 127\.0\.0\.1:2525 and logged in as dsclub@example\.test \(Gmail OAuth2\)/));
+ok("login check fetched an access token from the token endpoint", (await tokenCalls()) > calls0);
+// Google refuses the refresh token -> exact error + what to do.
+await oauth("invalid_grant");
+await mailButtonsReady(); await click(p, "Check SMTP login");
+ok("invalid_grant: exact error + re-run hint", await mailResult(/invalid_grant: Token has been expired or revoked\..*npm run gmail:token/));
+await oauth("unauthorized_client");
+await mailButtonsReady(); await click(p, "Check SMTP login");
+ok("unauthorized_client: hint about the OAuth client", await mailResult(/unauthorized_client.*different OAuth client/));
+await oauth("ok");
+await mailButtonsReady(); await click(p, "Send test email"); ok("test email sent directly, SMTP reply shown", await mailResult(/Sent to sam@x\.test\. SMTP replied: 250/));
 ok("test email delivered", readFileSync("smtp-out.jsonl", "utf8").includes("DSC DIU test email"));
+{
+  const sent = readFileSync("smtp-out.jsonl", "utf8").trim().split(/\r?\n/).filter(Boolean).map(JSON.parse).find((m) => m.data.includes("DSC DIU test email"));
+  ok(`sent with XOAUTH2 as SMTP_USER with a bearer token (${JSON.stringify(sent?.auth)})`, sent?.auth?.mech === "XOAUTH2" && sent.auth.user === "dsclub@example.test" && sent.auth.bearer === true);
+}
+await mailButtonsReady(); await click(p, "Send queued mail now"); ok("queue run result shown", await mailResult(/Sent \d+, failed \d+/));
+// A queued email that failed: the page shows its exact SMTP error.
+await sql(`insert into email_queue (to_address, subject, html, kind, status, attempts, last_error) values ('m7@x.test','Welcome to DSC','<p>x</p>','welcome','pending',1,'EAUTH · 535 · 535-5.7.8 Username and Password not accepted → Google rejected the login')`);
+await go(p, "/admin/settings");
+ok("last SMTP error shown", (await text(p, "[data-testid=last-smtp-error]")).includes("535-5.7.8 Username and Password not accepted"));
+ok("…with the email it belongs to", (await text(p, "[data-testid=mail-health]")).includes("Welcome to DSC") && (await text(p, "[data-testid=mail-health]")).includes("retrying"));
+await sql(`delete from email_queue where subject='Welcome to DSC' and last_error like 'EAUTH%'`);
 await shot(p, "s7-settings-light");
 for (const path of ["/admin/members", "/admin/positions", "/admin/committee", "/admin/audit", "/admin/settings"]) {
   const m = await page(1, { width: 375, height: 800 }); await go(m, path);

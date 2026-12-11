@@ -1,21 +1,87 @@
 import "server-only";
 import nodemailer, { type Transporter } from "nodemailer";
+import type SMTPTransport from "nodemailer/lib/smtp-transport";
 
 let transporter: Transporter | null = null;
 
-/** SMTP over implicit TLS on 465 by default (STARTTLS if SMTP_PORT is something else, e.g. 587). */
+const OAUTH_VARS = ["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN"] as const;
+const has = (k: string) => !!process.env[k]?.trim();
+
+/**
+ * How we log in to SMTP:
+ * - "oauth2": Gmail OAuth2 (GMAIL_CLIENT_ID + GMAIL_CLIENT_SECRET + GMAIL_REFRESH_TOKEN),
+ *   used when all three are set. Needed when the Workspace blocks app passwords.
+ * - "password": SMTP_PASS (app password), the fallback when the OAuth values are empty.
+ * - null: neither is configured.
+ */
+export function mailAuthMethod(): "oauth2" | "password" | null {
+  if (OAUTH_VARS.every(has)) return "oauth2";
+  if (has("SMTP_PASS")) return "password";
+  return null;
+}
+
+/** Which of the OAuth values are set (names only), for setup hints. */
+export function oauthVarsSet(): string[] {
+  return OAUTH_VARS.filter(has);
+}
+export const OAUTH_ENV = OAUTH_VARS;
+
+/** SMTP options from the environment: smtp.gmail.com:465 (SSL) unless SMTP_HOST/SMTP_PORT say otherwise. */
+function smtpOptions(): SMTPTransport.Options {
+  const port = Number(process.env.SMTP_PORT || 465);
+  const user = process.env.SMTP_USER?.trim();
+  const auth: SMTPTransport.Options["auth"] =
+    mailAuthMethod() === "oauth2"
+      ? {
+          type: "OAuth2",
+          user,
+          clientId: process.env.GMAIL_CLIENT_ID!.trim(),
+          clientSecret: process.env.GMAIL_CLIENT_SECRET!.trim(),
+          refreshToken: process.env.GMAIL_REFRESH_TOKEN!.trim(),
+          // Google's token endpoint. Overridable only for the local test stand-in.
+          ...(testTokenUrl() ? { accessUrl: testTokenUrl()! } : {}),
+        }
+      : { user, pass: process.env.SMTP_PASS };
+  return {
+    host: process.env.SMTP_HOST?.trim() || "smtp.gmail.com",
+    port,
+    secure: port === 465, // 465 = SSL from the start; anything else (587) = STARTTLS
+    auth,
+  };
+}
+
+/** GMAIL_TOKEN_URL lets the e2e tests use a fake token endpoint. Only loopback URLs are accepted. */
+function testTokenUrl(): string | null {
+  const v = process.env.GMAIL_TOKEN_URL?.trim();
+  if (!v) return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost") ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 function getTransporter() {
   if (transporter) return transporter;
-  const port = Number(process.env.SMTP_PORT || 465);
-  transporter = nodemailer.createTransport({
-    host: process.env.SMTP_HOST,
-    port,
-    secure: port === 465,
-    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
-    pool: true,
-    maxConnections: 2,
-  });
+  // Pooled; with OAuth2, nodemailer fetches and refreshes the access token itself.
+  transporter = nodemailer.createTransport({ ...smtpOptions(), pool: true, maxConnections: 2 });
   return transporter;
+}
+
+/**
+ * Connect and log in without sending anything (with OAuth2 this also gets a
+ * fresh access token from Google). Throws the SMTP/OAuth error if that fails.
+ */
+export async function verifySmtp(): Promise<{ method: "oauth2" | "password" | null }> {
+  // A fresh, unpooled connection so the result reflects the current settings.
+  const t = nodemailer.createTransport({ ...smtpOptions(), connectionTimeout: 15_000 });
+  try {
+    await t.verify();
+    return { method: mailAuthMethod() };
+  } finally {
+    t.close();
+  }
 }
 
 export type MailAttachment = { filename: string; content: Buffer; contentType?: string; cid?: string };

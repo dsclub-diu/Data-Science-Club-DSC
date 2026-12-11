@@ -1,4 +1,4 @@
-import { page, go, shot, ok, done, sql, id, sleep, BASE, MOCK } from "./lib.mjs";
+import { page, go, shot, ok, done, sql, id, sleep, BASE, MOCK, MODE } from "./lib.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
 const SECRET = "test-cron-secret-0123456789";
 writeFileSync("smtp-out.jsonl", "");
@@ -7,9 +7,12 @@ const clickBtn = async (p, scope, label) => (await p.evaluateHandle((s, l) => [.
 let p = await page(2);
 await go(p, "/dashboard/approvals");
 await clickBtn(p, card(4), "Mark payment verified"); await sleep(2500);
-await clickBtn(p, card(4), "Approve"); await p.waitForSelector("[data-sonner-toast]", { timeout: 30000 }).catch(() => {}); await sleep(300);
-const toastTxt = await p.evaluate(() => document.querySelector("[data-sonner-toast]")?.innerText ?? "");
-ok(`approve toast mentions welcome email (${toastTxt.replace(/\s+/g, " ")})`, /Welcome email queued/.test(toastTxt));
+await clickBtn(p, card(4), "Approve");
+// Production queues the welcome email for the cron job; dev sends it right away.
+const welcomeRe = MODE === "dev" ? "Welcome email sent" : "Welcome email queued";
+await p.waitForFunction((re) => [...document.querySelectorAll("[data-sonner-toast]")].some((t) => new RegExp(re).test(t.innerText)), { timeout: 60000 }, welcomeRe).catch(() => {});
+const toastTxt = await p.evaluate(() => [...document.querySelectorAll("[data-sonner-toast]")].map((t) => t.innerText).join(" | "));
+ok(`approve toast: ${welcomeRe} (${toastTxt.replace(/\s+/g, " ")})`, new RegExp(welcomeRe).test(toastTxt));
 const m = (await sql(`select card_path, card_fingerprint, member_code from members where id=$1`, [id(4)]))[0];
 ok(`card stored ${m.card_path}`, m.card_path === `${id(4)}/card.png` && m.card_fingerprint);
 const files = await (await fetch(`${MOCK}/__files`)).json();
@@ -18,7 +21,7 @@ const q = (await sql(`select kind, attachments from email_queue where to_address
 ok("welcome queued with attachment", q.length === 1 && q[0].kind === "welcome" && q[0].attachments[0].path === `${id(4)}/card.png`);
 const r = await (await fetch(`${BASE}/api/cron/send-mail`, { headers: { authorization: `Bearer ${SECRET}` } })).json();
 const mail = readFileSync("smtp-out.jsonl", "utf8");
-ok(`welcome sent with PNG attachment (${JSON.stringify(r)})`, r.sent >= 1 && mail.includes(`DSC-ID-${m.member_code}.png`) && mail.includes("image/png"));
+ok(`welcome sent with PNG attachment (${MODE}: ${JSON.stringify(r)})`, (MODE === "dev" || r.sent >= 1) && mail.includes(`DSC-ID-${m.member_code}.png`) && mail.includes("image/png"));
 // member view
 p = await page(4);
 await go(p, "/dashboard/id-card");
@@ -53,4 +56,59 @@ ok("signed out image route 401", (await fetch(`${BASE}/dashboard/id-card/card.pn
 p = await page(4, { width: 375, height: 800, scheme: "light" }); await go(p, "/dashboard/id-card");
 ok("id-card no overflow at 375", !(await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
 await shot(p, "s4-idcard-375-light");
+// ---------- Resend welcome email (Admin → Members, members.edit or super admin)
+{
+  const member = (await sql(`select m.member_code, m.verify_code, p.email from members m join profiles p on p.id=m.id where m.id=$1`, [id(4)]))[0];
+  const actionsFor = async (pp, name) => { await pp.click(`button[aria-label="Actions for ${name}"]`); await pp.waitForSelector("[role=menuitem]"); };
+  const menuItems = (pp) => pp.evaluate(() => [...document.querySelectorAll("[role=menuitem]")].map((x) => x.textContent.trim()));
+  const pick = async (pp, label) => (await pp.evaluateHandle((l) => [...document.querySelectorAll("[role=menuitem]")].find((x) => x.textContent.trim() === l), label)).click();
+  const lastToast = (pp, re) => pp.waitForFunction((s) => [...document.querySelectorAll("[data-sonner-toast]")].some((t) => new RegExp(s).test(t.innerText)), { timeout: 60000 }, re).then(() => true, async () => { console.log("   toasts:", await pp.evaluate(() => [...document.querySelectorAll("[data-sonner-toast]")].map((t) => t.innerText).join(" | "))); return false; });
+  const welcomes = async () => (await sql(`select id, status, attachments, created_at from email_queue where kind='welcome' and to_address=$1 order by id`, [member.email]));
+  const name = (await sql(`select full_name from profiles where id=$1`, [id(4)]))[0].full_name;
+
+  let a = await page(2); // General Secretary: members.edit
+  await go(a, `/admin/members?q=${encodeURIComponent(member.member_code)}`);
+  await actionsFor(a, name);
+  ok("resend: menu item for an active member", (await menuItems(a)).includes("Resend welcome email"));
+  await pick(a, "Resend welcome email");
+  ok("resend: refused within 10 min of the approval welcome", await lastToast(a, "less than 10 minutes ago"));
+  const before = (await welcomes()).length;
+  // Pretend the approval was 11 minutes ago.
+  await sql(`update email_queue set created_at = now() - interval '11 minutes' where kind='welcome' and to_address=$1`, [member.email]);
+  writeFileSync("smtp-out.jsonl", "");
+  await a.keyboard.press("Escape").catch(() => {});
+  await go(a, `/admin/members?q=${encodeURIComponent(member.member_code)}`);
+  await actionsFor(a, name); await pick(a, "Resend welcome email");
+  const expect = MODE === "dev" ? "Welcome email sent" : "Welcome email queued";
+  ok(`resend: ${expect}, card attached`, await lastToast(a, `${expect} for ${member.member_code}, ID card attached`));
+  const after = await welcomes();
+  const newest = after.at(-1);
+  ok(`resend: one new welcome row (${before} → ${after.length})`, after.length === before + 1);
+  ok("resend: current card attached", newest.attachments?.[0]?.path === `${id(4)}/card.png` && newest.attachments[0].bucket === "id-cards");
+  ok(`resend: ${MODE === "dev" ? "sent right away in dev" : "left for the cron job in production"} (${newest.status})`, MODE === "dev" ? newest.status === "sent" : newest.status === "pending");
+  ok("resend: QR / verify code unchanged", (await sql(`select verify_code from members where id=$1`, [id(4)]))[0].verify_code === member.verify_code);
+  const audit = await sql(`select actor_id, target_id, new_data from audit_log where action='members.resend_welcome' order by id desc limit 1`);
+  ok("resend: audited (actor, member, address)", audit.length === 1 && audit[0].actor_id === id(2) && audit[0].target_id === id(4) && JSON.stringify(audit[0].new_data).includes(member.email));
+  a = await page(2); await go(a, `/admin/members?q=${encodeURIComponent(member.member_code)}`);
+  await actionsFor(a, name); await pick(a, "Resend welcome email");
+  ok("resend: second try within 10 min refused", await lastToast(a, /Try again in \d+ min/.source));
+  ok("resend: no extra row after refusal", (await welcomes()).length === after.length);
+
+  // Super admin can too (after the window).
+  await sql(`update email_queue set created_at = now() - interval '11 minutes' where kind='welcome' and to_address=$1`, [member.email]);
+  const s = await page(1); await go(s, `/admin/members?q=${encodeURIComponent(member.member_code)}`);
+  await actionsFor(s, name); await pick(s, "Resend welcome email");
+  ok("resend: super admin allowed", await lastToast(s, expect));
+
+  // Without members.edit there is no actions menu at all.
+  const treasurerEdits = (await sql(`select count(*)::int n from committee_terms t join position_permissions pp on pp.position_id=t.position_id where t.member_id=$1 and pp.permission_key='members.edit'`, [id(11)]))[0].n > 0;
+  const t = await page(11); await go(t, `/admin/members?q=${encodeURIComponent(member.member_code)}`);
+  ok(`resend: hidden without members.edit (treasurer has it: ${treasurerEdits})`, !treasurerEdits && !(await t.$(`button[aria-label="Actions for ${name}"]`)));
+  // Alumni: no resend item.
+  const alum = (await sql(`select m.member_code, p.full_name from members m join profiles p on p.id=m.id where m.id=$1`, [id(8)]))[0];
+  await go(a, `/admin/members?status=alumni&q=${encodeURIComponent(alum.member_code)}`);
+  await actionsFor(a, alum.full_name);
+  ok("resend: not offered for alumni", !(await menuItems(a)).includes("Resend welcome email"));
+}
+
 await done();
