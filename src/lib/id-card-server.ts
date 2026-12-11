@@ -1,0 +1,122 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import { formatMonthYear } from "@/lib/event-format";
+import { enqueueEmail, PRIORITY } from "@/lib/email-queue";
+import { cardReissuedEmail, welcomeEmail } from "@/lib/email-templates";
+import { renderIdCard, type CardData } from "@/lib/id-card-render";
+import { siteUrl } from "@/lib/site-url";
+import { createAdminClient } from "@/lib/supabase/server";
+
+export const CARD_BUCKET = "id-cards";
+export const cardPath = (memberId: string) => `${memberId}/card.png`;
+
+type Source = {
+  data: CardData;
+  email: string | null;
+  fingerprint: string;
+  storedFingerprint: string | null;
+  cardPath: string | null;
+  status: string;
+};
+
+/** Everything the card shows, read with the secret key (callers check permissions). Null if not a card holder. */
+async function loadSource(memberId: string): Promise<Source | null> {
+  const admin = createAdminClient();
+  const [{ data: m, error }, { data: p }, { data: position }] = await Promise.all([
+    admin.from("members")
+      .select("id, member_code, department, batch, status, expected_graduation, photo_url, verify_code, card_path, card_fingerprint")
+      .eq("id", memberId).maybeSingle(),
+    admin.from("profiles").select("full_name, avatar_url, email").eq("id", memberId).maybeSingle(),
+    admin.rpc("current_position_of", { p_member: memberId }),
+  ]);
+  if (error) throw new Error(`[id-card] load failed: ${error.message}`);
+  if (!m || !m.member_code || (m.status !== "active" && m.status !== "alumni")) return null;
+  const data: CardData = {
+    name: (p?.full_name as string | null) || "DSC Member",
+    photoUrl: (m.photo_url as string | null) ?? (p?.avatar_url as string | null) ?? null,
+    memberCode: m.member_code as string,
+    department: m.department as string,
+    batch: m.batch as string,
+    position: (position as string | null) ?? null,
+    status: m.status as "active" | "alumni",
+    validUntil: formatMonthYear(m.expected_graduation as string),
+    verifyUrl: `${siteUrl()}/ec/verify/${m.verify_code}`,
+    verifyCode: m.verify_code as string,
+  };
+  const fingerprint = createHash("sha256").update(JSON.stringify(data)).digest("hex").slice(0, 32);
+  return {
+    data, fingerprint, email: (p?.email as string | null) ?? null, status: m.status as string,
+    storedFingerprint: (m.card_fingerprint as string | null) ?? null, cardPath: (m.card_path as string | null) ?? null,
+  };
+}
+
+/** Render + upload the card. Returns false if the member can't hold a card. */
+async function generate(memberId: string, src: Source): Promise<boolean> {
+  const png = await renderIdCard(src.data);
+  const admin = createAdminClient();
+  const path = cardPath(memberId);
+  const { error: upErr } = await admin.storage.from(CARD_BUCKET).upload(path, png, { contentType: "image/png", upsert: true });
+  if (upErr) throw new Error(`[id-card] upload failed: ${upErr.message}`);
+  const { error } = await admin.from("members")
+    .update({ card_path: path, card_generated_at: new Date().toISOString(), card_fingerprint: src.fingerprint })
+    .eq("id", memberId);
+  if (error) throw new Error(`[id-card] save failed: ${error.message}`);
+  return true;
+}
+
+/**
+ * Make sure the stored card matches the current data (name, photo, position,
+ * status, verify code…). Cheap when nothing changed. Returns whether a card exists.
+ */
+export async function ensureCard(memberId: string, { force = false } = {}): Promise<boolean> {
+  const src = await loadSource(memberId);
+  if (!src) return false;
+  if (!force && src.cardPath && src.storedFingerprint === src.fingerprint) return true;
+  return generate(memberId, src);
+}
+
+const attachment = (memberId: string, code: string) => ({
+  filename: `DSC-ID-${code}.png`, contentType: "image/png", bucket: CARD_BUCKET, path: cardPath(memberId),
+});
+
+/** After approval: card + welcome email with the card attached. */
+export async function issueWelcome(memberId: string): Promise<boolean> {
+  const src = await loadSource(memberId);
+  if (!src) return false;
+  let hasCard = true;
+  try {
+    await generate(memberId, src);
+  } catch (e) {
+    hasCard = false;
+    console.error("[id-card] generation failed:", e instanceof Error ? e.message : e);
+  }
+  if (src.email) {
+    await enqueueEmail({
+      ...welcomeEmail({ name: src.data.name, memberCode: src.data.memberCode, status: src.data.status, hasCard }),
+      to: src.email, kind: "welcome", priority: PRIORITY.transactional,
+      attachments: hasCard ? [attachment(memberId, src.data.memberCode)] : [],
+    });
+  }
+  return hasCard;
+}
+
+/** Regenerate (if needed) and email the card again. */
+export async function emailCard(memberId: string, reason: string): Promise<boolean> {
+  const ok = await ensureCard(memberId);
+  const src = ok ? await loadSource(memberId) : null;
+  if (!src?.email) return false;
+  await enqueueEmail({
+    ...cardReissuedEmail({ name: src.data.name, memberCode: src.data.memberCode, reason }),
+    to: src.email, kind: "card_reissued", priority: PRIORITY.transactional,
+    attachments: [attachment(memberId, src.data.memberCode)],
+  });
+  return true;
+}
+
+/** Recent "email me my card" requests by this address (simple abuse guard). */
+export async function recentCardEmails(email: string, minutes = 10): Promise<number> {
+  const since = new Date(Date.now() - minutes * 60_000).toISOString();
+  const { count } = await createAdminClient().from("email_queue").select("id", { count: "exact", head: true })
+    .eq("kind", "card_reissued").eq("to_address", email).gte("created_at", since);
+  return count ?? 0;
+}

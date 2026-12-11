@@ -1,0 +1,151 @@
+"use client";
+
+import { useEffect, useId, useState, useTransition } from "react";
+import { CalendarX, Search, Trash2, UserPlus, X } from "lucide-react";
+import { toast } from "sonner";
+import { assignTerm, deleteTerm, endTerm, searchCandidates, type Candidate } from "@/app/(admin)/admin/committee/actions";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import type { ActionResult } from "@/lib/action-result";
+import { formatCalendarDate } from "@/lib/event-format";
+import { cn } from "@/lib/utils";
+
+export type AdminTerm = {
+  id: string; member_id: string; full_name: string | null; email: string | null; position_id: string; position_name: string;
+  tier: number; position_active: boolean; term_label: string; start_date: string; end_date: string | null; is_current: boolean; can_edit: boolean;
+};
+type Pos = { id: string; name: string; tier: number; active: boolean };
+
+const field = "w-full rounded-lg border border-input bg-background/60 px-3 py-2 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/40";
+
+export function CommitteeManager({ terms, positions, isSuperAdmin, defaultLabel, today }: {
+  terms: AdminTerm[]; positions: Pos[]; isSuperAdmin: boolean; defaultLabel: string; today: string;
+}) {
+  const uid = useId();
+  const [pending, start] = useTransition();
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<Candidate[]>([]);
+  const [person, setPerson] = useState<Candidate | null>(null);
+  const [positionId, setPositionId] = useState("");
+  const [label, setLabel] = useState(defaultLabel);
+  const [startDate, setStartDate] = useState(today);
+  const [endDate, setEndDate] = useState("");
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const run = (fn: () => Promise<ActionResult>, after?: () => void) => start(async () => {
+    const r = await fn();
+    if (r.ok) { toast.success(r.message ?? "Saved"); after?.(); } else toast.error(r.message, { duration: 8000 });
+  });
+
+  useEffect(() => {
+    if (person || query.trim().length < 2) { setResults([]); return; }
+    const t = setTimeout(async () => setResults(await searchCandidates(query)), 250);
+    return () => clearTimeout(t);
+  }, [query, person]);
+
+  const groups = [...new Set(terms.map((t) => t.term_label))];
+
+  return (
+    <>
+      <section className="glass rounded-2xl p-4 sm:p-6" aria-labelledby={`${uid}-assign`}>
+        <h2 id={`${uid}-assign`} className="mb-4 flex items-center gap-2 text-lg font-semibold"><UserPlus className="size-5" aria-hidden /> Assign a position</h2>
+        <form className="grid gap-4 md:grid-cols-6" onSubmit={(e) => {
+          e.preventDefault();
+          if (!person) return toast.error("Pick a person first.");
+          run(() => assignTerm({ member_id: person.id, position_id: positionId, term_label: label, start_date: startDate, end_date: endDate || null }),
+            () => { setPerson(null); setQuery(""); setPositionId(""); setEndDate(""); });
+        }}>
+          <div className="relative space-y-1.5 md:col-span-3">
+            <label htmlFor={`${uid}-q`} className="text-sm font-medium">Person</label>
+            {person ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-brand-green/50 bg-brand-green/10 px-3 py-2 text-sm">
+                <span className="truncate"><strong>{person.full_name ?? person.email}</strong> <span className="text-muted-foreground">{person.member_code ?? person.email}</span></span>
+                <Button type="button" size="icon" variant="ghost" className="size-6" aria-label="Clear person" onClick={() => setPerson(null)}><X aria-hidden /></Button>
+              </div>
+            ) : (
+              <>
+                <div className="relative">
+                  <Search className="absolute top-2.5 left-3 size-4 text-muted-foreground" aria-hidden />
+                  <input id={`${uid}-q`} className={cn(field, "pl-9")} placeholder="Name, email, member code or student ID" value={query}
+                    onChange={(e) => setQuery(e.target.value)} autoComplete="off" role="combobox" aria-expanded={results.length > 0} aria-controls={`${uid}-results`} />
+                </div>
+                {results.length > 0 && (
+                  <ul id={`${uid}-results`} role="listbox" className="absolute z-20 mt-1 max-h-72 w-full overflow-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
+                    {results.map((c) => (
+                      <li key={c.id} role="option" aria-selected={false}>
+                        <button type="button" className="flex w-full flex-col rounded-md px-3 py-2 text-left text-sm hover:bg-accent" onClick={() => setPerson(c)}>
+                          <span className="font-medium">{c.full_name ?? c.email}</span>
+                          <span className="text-xs text-muted-foreground">{[c.member_code, c.status, c.email].filter(Boolean).join(" · ")}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </div>
+          <div className="space-y-1.5 md:col-span-3">
+            <label htmlFor={`${uid}-pos`} className="text-sm font-medium">Position</label>
+            <select id={`${uid}-pos`} className={field} value={positionId} onChange={(e) => setPositionId(e.target.value)} required>
+              <option value="">Choose…</option>
+              {positions.map((p) => (
+                <option key={p.id} value={p.id} disabled={(p.tier <= 2 && !isSuperAdmin)}>
+                  {p.name}{!p.active ? " (retired)" : ""}{p.tier <= 2 && !isSuperAdmin ? " (super admin)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1.5 md:col-span-2">
+            <label htmlFor={`${uid}-label`} className="text-sm font-medium">Term label</label>
+            <input id={`${uid}-label`} className={field} value={label} onChange={(e) => setLabel(e.target.value)} maxLength={40} required />
+          </div>
+          <div className="space-y-1.5 md:col-span-2">
+            <label htmlFor={`${uid}-start`} className="text-sm font-medium">Start date</label>
+            <input id={`${uid}-start`} type="date" className={field} value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
+          </div>
+          <div className="space-y-1.5 md:col-span-2">
+            <label htmlFor={`${uid}-end`} className="text-sm font-medium">End date <span className="font-normal text-muted-foreground">(optional)</span></label>
+            <input id={`${uid}-end`} type="date" className={field} value={endDate} min={startDate} onChange={(e) => setEndDate(e.target.value)} />
+          </div>
+          <div className="md:col-span-6">
+            <Button type="submit" disabled={pending || !person || !positionId}><UserPlus aria-hidden /> Assign</Button>
+          </div>
+        </form>
+      </section>
+
+      {groups.length === 0 ? (
+        <p className="glass rounded-2xl p-10 text-center text-muted-foreground">No committee terms yet. Assign the first position above.</p>
+      ) : groups.map((g) => (
+        <section key={g} className="glass rounded-2xl p-4 sm:p-6" aria-label={`Term ${g}`}>
+          <h2 className="mb-3 text-lg font-semibold">{g}</h2>
+          <ul className="divide-y divide-border/60 rounded-xl border border-border/60">
+            {terms.filter((t) => t.term_label === g).map((t) => (
+              <li key={t.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm">
+                <div className="min-w-48 flex-1">
+                  <p className="font-medium">{t.full_name ?? t.email}</p>
+                  <p className="text-xs text-muted-foreground">{t.position_name}{!t.position_active && " (retired)"}</p>
+                </div>
+                <p className="text-xs text-muted-foreground">{formatCalendarDate(t.start_date)} → {t.end_date ? formatCalendarDate(t.end_date) : "open"}</p>
+                {t.is_current && <Badge variant="outline" className="border-brand-green/40 bg-brand-green/10 text-brand-green-ink">Current</Badge>}
+                <div className="flex gap-1">
+                  {t.is_current && (
+                    <Button size="sm" variant="outline" disabled={pending || !t.can_edit} title={t.can_edit ? undefined : "Super admin only"}
+                      onClick={() => run(() => endTerm(t.id, today))}><CalendarX aria-hidden /> End today</Button>
+                  )}
+                  {confirmId === t.id ? (
+                    <Button size="sm" variant="destructive" disabled={pending} onClick={() => run(() => deleteTerm(t.id), () => setConfirmId(null))} onBlur={() => setConfirmId(null)} autoFocus>
+                      <Trash2 aria-hidden /> Confirm remove
+                    </Button>
+                  ) : (
+                    <Button size="icon" variant="ghost" disabled={pending || !t.can_edit} aria-label={`Remove ${t.full_name ?? t.email}'s ${t.position_name} term`}
+                      title={t.can_edit ? "Remove (for mistakes; ending keeps history)" : "Super admin only"}
+                      onClick={() => setConfirmId(t.id)}><Trash2 aria-hidden /></Button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </>
+  );
+}

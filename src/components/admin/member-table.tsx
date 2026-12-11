@@ -1,0 +1,145 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { Ban, Download, IdCard, MoreHorizontal, QrCode, RotateCcw } from "lucide-react";
+import { toast } from "sonner";
+import { regenerateCards, suspendMembers, unsuspendMember } from "@/app/(admin)/admin/members/actions";
+import { PersonAvatar } from "@/components/person-avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Textarea } from "@/components/ui/textarea";
+import type { ActionResult } from "@/lib/action-result";
+import { formatMonthYear } from "@/lib/event-format";
+import { cn } from "@/lib/utils";
+
+export type DirectoryRow = {
+  id: string; full_name: string | null; email: string | null; photo_url: string | null; member_code: string | null;
+  student_id: string; department: string; batch: string; expected_graduation: string; phone: string | null;
+  university_email: string; status: string; suspension_reason: string | null; rejection_reason: string | null;
+  fee_amount: number; bkash_trxid: string; approved_at: string | null; created_at: string; card_generated_at: string | null;
+  position_name: string | null; total: number;
+};
+
+const STATUS_CLS: Record<string, string> = {
+  active: "border-brand-green/40 bg-brand-green/10 text-brand-green-ink",
+  alumni: "border-brand-blue/40 bg-brand-blue/10 text-brand-blue",
+  pending: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  suspended: "border-destructive/40 bg-destructive/10 text-destructive",
+  rejected: "border-border bg-muted text-muted-foreground",
+};
+
+export function MemberTable({ rows, canEdit, canExport }: { rows: DirectoryRow[]; canEdit: boolean; canExport: boolean }) {
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [suspendIds, setSuspendIds] = useState<string[] | null>(null);
+  const [reason, setReason] = useState("");
+  const [pending, start] = useTransition();
+  const run = (fn: () => Promise<ActionResult>, after?: () => void) => start(async () => {
+    const r = await fn();
+    if (r.ok) { toast.success(r.message ?? "Done"); after?.(); } else toast.error(r.message);
+  });
+  const allOn = rows.length > 0 && rows.every((r) => selected.has(r.id));
+  const toggle = (id: string, on: boolean) => setSelected((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
+  const sel = [...selected];
+
+  return (
+    <section className="glass overflow-hidden rounded-2xl">
+      {(canEdit || canExport) && (
+        <div className={cn("flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-3 text-sm", !sel.length && "text-muted-foreground")} aria-live="polite">
+          <span className="mr-2">{sel.length ? `${sel.length} selected` : "Select members for bulk actions"}</span>
+          {sel.length > 0 && canEdit && (
+            <>
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => run(() => regenerateCards(sel, false), () => setSelected(new Set()))}><IdCard aria-hidden /> Regenerate cards</Button>
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => setSuspendIds(sel)}><Ban aria-hidden /> Suspend</Button>
+            </>
+          )}
+          {sel.length > 0 && canExport && (
+            <Button size="sm" variant="outline" asChild><a href={`/admin/members/export?ids=${sel.join(",")}`}><Download aria-hidden /> Export selected</a></Button>
+          )}
+        </div>
+      )}
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[760px] text-sm">
+          <thead className="text-left text-xs text-muted-foreground">
+            <tr className="border-b border-border/60">
+              {(canEdit || canExport) && (
+                <th className="w-10 px-4 py-3"><Checkbox aria-label="Select all on this page" checked={allOn} onCheckedChange={(v) => setSelected(v ? new Set(rows.map((r) => r.id)) : new Set())} /></th>
+              )}
+              <th className="px-3 py-3 font-medium">Member</th>
+              <th className="px-3 py-3 font-medium">Code / ID</th>
+              <th className="px-3 py-3 font-medium">Dept · batch</th>
+              <th className="px-3 py-3 font-medium">Status</th>
+              <th className="px-3 py-3 font-medium">Graduates</th>
+              {canEdit && <th className="w-12 px-3 py-3"><span className="sr-only">Actions</span></th>}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id} className="border-b border-border/40 last:border-0 hover:bg-accent/40">
+                {(canEdit || canExport) && (
+                  <td className="px-4 py-3"><Checkbox aria-label={`Select ${r.full_name ?? r.email}`} checked={selected.has(r.id)} onCheckedChange={(v) => toggle(r.id, !!v)} /></td>
+                )}
+                <td className="px-3 py-3">
+                  <div className="flex items-center gap-3">
+                    <PersonAvatar name={r.full_name} src={r.photo_url} className="size-9" />
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{r.full_name ?? "—"}</p>
+                      <p className="truncate text-xs text-muted-foreground">{r.email}</p>
+                      {r.position_name && <p className="text-xs text-brand-blue">{r.position_name}</p>}
+                    </div>
+                  </div>
+                </td>
+                <td className="px-3 py-3"><span className="font-mono">{r.member_code ?? "—"}</span><br /><span className="text-xs text-muted-foreground">{r.student_id}</span></td>
+                <td className="px-3 py-3">{r.department} · {r.batch}</td>
+                <td className="px-3 py-3">
+                  <Badge variant="outline" className={cn("capitalize", STATUS_CLS[r.status])}>{r.status}</Badge>
+                  {r.status === "suspended" && r.suspension_reason && <p className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={r.suspension_reason}>{r.suspension_reason}</p>}
+                  {r.status === "rejected" && r.rejection_reason && <p className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={r.rejection_reason}>{r.rejection_reason}</p>}
+                </td>
+                <td className="px-3 py-3 whitespace-nowrap">{formatMonthYear(r.expected_graduation)}</td>
+                {canEdit && (
+                  <td className="px-3 py-3">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" aria-label={`Actions for ${r.full_name ?? r.email}`} disabled={pending}><MoreHorizontal aria-hidden /></Button></DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {(r.status === "active" || r.status === "alumni") && (
+                          <>
+                            <DropdownMenuItem onSelect={() => run(() => regenerateCards([r.id], false))}><IdCard aria-hidden /> Regenerate card</DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => run(() => regenerateCards([r.id], true))}><QrCode aria-hidden /> New QR code + email card</DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem variant="destructive" onSelect={() => setSuspendIds([r.id])}><Ban aria-hidden /> Suspend…</DropdownMenuItem>
+                          </>
+                        )}
+                        {r.status === "suspended" && <DropdownMenuItem onSelect={() => run(() => unsuspendMember(r.id))}><RotateCcw aria-hidden /> Unsuspend</DropdownMenuItem>}
+                        {(r.status === "pending" || r.status === "rejected") && <DropdownMenuItem disabled>Review in EC → Approvals</DropdownMenuItem>}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <Dialog open={!!suspendIds} onOpenChange={(v) => { if (!v) { setSuspendIds(null); setReason(""); } }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Suspend {suspendIds?.length === 1 ? "member" : `${suspendIds?.length} members`}?</DialogTitle>
+            <DialogDescription>Their ID card stops verifying until you unsuspend them. They can see the reason on their dashboard.</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); run(() => suspendMembers(suspendIds ?? [], reason), () => { setSuspendIds(null); setReason(""); setSelected(new Set()); }); }}>
+            <label htmlFor="suspend-reason" className="text-sm font-medium">Reason</label>
+            <Textarea id="suspend-reason" value={reason} onChange={(e) => setReason(e.target.value)} rows={3} maxLength={500} required />
+            <DialogFooter>
+              <DialogClose asChild><Button type="button" variant="outline">Cancel</Button></DialogClose>
+              <Button type="submit" variant="destructive" disabled={pending || reason.trim().length < 3}>Suspend</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}

@@ -86,6 +86,7 @@ export const EC_ROUTES = {
   "/ec/announce": { any: ["announcements.post", "announcements.moderate"] },
   "/ec/email": { any: ["messages.send_all", "messages.send_segment"] },
   "/ec/verify": { any: ["members.view"] },
+  "/ec/resources": { any: ["resources.moderate"] },
 } as const satisfies Record<string, Requirement>;
 
 export const ADMIN_ROUTES = {

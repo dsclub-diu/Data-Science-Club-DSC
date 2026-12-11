@@ -1,7 +1,9 @@
 /**
- * Membership application: shared constants and validation (pure; used by the
- * form and the server action). The database enforces the same limits.
+ * Membership application (members table, migration 007): shared constants and
+ * the zod schema used by both the form (react-hook-form) and the server
+ * action. The database re-checks every rule with CHECK constraints.
  */
+import { z } from "zod";
 
 export const INTERESTS = [
   { value: "analytics", label: "Data analytics" },
@@ -15,7 +17,9 @@ export const INTERESTS = [
   { value: "research", label: "Research" },
 ] as const;
 export type Interest = (typeof INTERESTS)[number]["value"];
-const INTEREST_SET = new Set<string>(INTERESTS.map((i) => i.value));
+const INTEREST_VALUES = INTERESTS.map((i) => i.value) as [Interest, ...Interest[]];
+
+export const interestLabel = (v: string) => INTERESTS.find((i) => i.value === v)?.label ?? v;
 
 /** Suggestions only; any department can be typed. */
 export const DEPARTMENTS = [
@@ -23,35 +27,8 @@ export const DEPARTMENTS = [
   "Architecture", "BBA", "English", "Law", "JMC", "Pharmacy", "NFE", "Public Health",
 ];
 
-export const MOTIVATION_MIN = 10;
-export const MOTIVATION_MAX = 1000;
-
-export type ApplicationValues = {
-  full_name: string;
-  student_id: string;
-  department: string;
-  batch: string;
-  phone: string;
-  motivation: string;
-  interests: string[];
-  accepted_rules: boolean;
-};
-export type ApplicationField = keyof ApplicationValues;
-export type FieldErrors = Partial<Record<ApplicationField, string>>;
-
-export function readApplication(form: FormData): ApplicationValues {
-  const str = (k: string) => String(form.get(k) ?? "").trim();
-  return {
-    full_name: str("full_name").replace(/\s+/g, " "),
-    student_id: str("student_id").replace(/\s+/g, ""),
-    department: str("department").replace(/\s+/g, " "),
-    batch: str("batch"),
-    phone: str("phone"),
-    motivation: str("motivation"),
-    interests: form.getAll("interests").map(String).filter((v) => INTEREST_SET.has(v)),
-    accepted_rules: form.get("accepted_rules") === "on",
-  };
-}
+export const MEMBER_STATUSES = ["pending", "active", "alumni", "suspended", "rejected"] as const;
+export type MemberStatus = (typeof MEMBER_STATUSES)[number];
 
 /** Bangladeshi mobile number -> "01XXXXXXXXX", or null if it isn't one. */
 export function normalizeBdPhone(raw: string): string | null {
@@ -60,15 +37,54 @@ export function normalizeBdPhone(raw: string): string | null {
   return m ? `0${m[1]}` : null;
 }
 
-export function validateApplication(v: ApplicationValues): FieldErrors {
-  const e: FieldErrors = {};
-  if (v.full_name.length < 2 || v.full_name.length > 100) e.full_name = "Enter your full name.";
-  if (!/^[0-9][0-9-]{5,19}$/.test(v.student_id)) e.student_id = "Enter your DIU student ID (digits and dashes, e.g. 221-15-1234).";
-  if (v.department.length < 2 || v.department.length > 60) e.department = "Enter your department.";
-  if (!/^[0-9]{1,3}$/.test(v.batch)) e.batch = "Enter your batch number, e.g. 61.";
-  if (v.phone && !normalizeBdPhone(v.phone)) e.phone = "Enter a Bangladeshi mobile number, e.g. 01712345678.";
-  if (v.motivation.length < MOTIVATION_MIN) e.motivation = `Tell us a little more (at least ${MOTIVATION_MIN} characters).`;
-  else if (v.motivation.length > MOTIVATION_MAX) e.motivation = `Keep it under ${MOTIVATION_MAX} characters.`;
-  if (!v.accepted_rules) e.accepted_rules = "Please accept the club's code of conduct.";
-  return e;
+const bdPhone = (msg: string) =>
+  z.string().trim().refine((v) => normalizeBdPhone(v) !== null, msg).transform((v) => normalizeBdPhone(v)!);
+
+/** "YYYY-MM" from <input type="month">. */
+const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
+
+export const applicationSchema = z.object({
+  full_name: z.string().trim().transform((v) => v.replace(/\s+/g, " "))
+    .pipe(z.string().min(2, "Enter your full name.").max(100, "Keep it under 100 characters.")),
+  student_id: z.string().transform((v) => v.replace(/\s+/g, ""))
+    .pipe(z.string().regex(/^[0-9][0-9-]{5,19}$/, "Enter your DIU student ID (digits and dashes, e.g. 221-15-1234).")),
+  department: z.string().trim().min(2, "Enter your department.").max(60, "Keep it under 60 characters."),
+  batch: z.string().trim().regex(/^[0-9]{1,3}$/, "Enter your batch number, e.g. 61."),
+  expected_graduation: z.string().regex(MONTH_RE, "Pick the month you expect to graduate.")
+    .refine((v) => {
+      const y = Number(v.slice(0, 4));
+      return y >= 2000 && y <= new Date().getFullYear() + 8;
+    }, "Pick a realistic graduation month."),
+  phone: z.string().trim().refine((v) => v === "" || normalizeBdPhone(v) !== null, "Enter a Bangladeshi mobile number, e.g. 01712345678.")
+    .transform((v) => (v ? normalizeBdPhone(v)! : "")),
+  university_email: z.string().trim().toLowerCase()
+    .regex(/^[a-z0-9._%+-]+@diu\.edu\.bd$/, "Use your DIU email (ends with @diu.edu.bd)."),
+  github_linkedin: z.string().trim().max(300, "Keep it under 300 characters.")
+    .refine((v) => v === "" || /^https?:\/\/\S+$/.test(v), "Paste a full link starting with https://"),
+  interests: z.array(z.enum(INTEREST_VALUES)).max(INTERESTS.length),
+  bkash_number: bdPhone("Enter the bKash number you sent from, e.g. 01712345678."),
+  bkash_trxid: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{8,12}$/, "TrxID is 8–12 letters and digits, from the bKash SMS."),
+  fee_amount: z.coerce.number().int("Whole taka only.").min(1, "Enter the amount you sent.").max(100000, "That's too much."),
+  consent: z.boolean().refine((v) => v, "Please agree to continue."),
+});
+
+/** What the form holds (before transforms). */
+export type ApplicationInput = z.input<typeof applicationSchema>;
+/** What the action stores (after transforms). */
+export type ApplicationData = z.output<typeof applicationSchema>;
+export type ApplicationField = keyof ApplicationInput;
+export type FieldErrors = Partial<Record<ApplicationField, string>>;
+
+/** "2027-06" -> "2027-06-01" (members.expected_graduation is the first of the month). */
+export const monthToDate = (m: string) => `${m}-01`;
+/** "2027-06-01" -> "2027-06" */
+export const dateToMonth = (d: string | null | undefined) => (d ? d.slice(0, 7) : "");
+
+export function firstErrors(error: z.ZodError): FieldErrors {
+  const out: FieldErrors = {};
+  for (const issue of error.issues) {
+    const k = issue.path[0] as ApplicationField | undefined;
+    if (k && !out[k]) out[k] = issue.message;
+  }
+  return out;
 }

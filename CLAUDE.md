@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-**Never run git push. Commit locally only; the owner pushes.**
+**Never run git commit or git push (or any git command that changes state). Leave changes uncommitted; the owner commits and pushes.**
 
 ## Project
 Data Science Club (DIU) web app: public site, member area, executive-committee (EC) tools and admin panel.
@@ -21,18 +21,29 @@ Values live in `.env.local` (git-ignored). Never hardcode or commit them; `.env.
 
 ## Folders
 ```
-src/app/(public)/       / , committee, events, gallery, join        (no auth)
-src/app/(member)/       dashboard, profile, id-card, resources, groups (signed in)
-src/app/(ec)/ec/        approvals, announce, email, verify          (permission-gated)
-src/app/(admin)/admin/  members, positions, committee, content, audit, settings
+src/app/(public)/       / , committee, events, gallery, join, announcements   (no auth)
+src/app/(member)/       dashboard, profile, id-card (+ card.png), resources, groups (signed in)
+src/app/(ec)/ec/        approvals, announce, email, verify (+ [code]), resources (permission-gated)
+src/app/(admin)/admin/  members (+ export CSV), positions, committee, content, audit, settings
+src/app/api/cron/       send-mail (Vercel Cron, CRON_SECRET)
+Each group has error.tsx; member/ec/admin have group loading.tsx, public pages per route (not /, the hero has its own loader).
 src/app/auth/           callback (OAuth code exchange), error, actions.ts (signOut)
 src/lib/supabase/       client.ts (browser), server.ts (RSC/actions + admin client), middleware.ts
 src/lib/permissions.ts  permission keys, route rules, pure helpers (edge-safe)
 src/lib/auth.ts         getSession (cached per request) + server guards
-src/lib/mailer.ts       sendMail()
+src/lib/mailer.ts       sendMail() (SMTP; only the queue drain calls it)
+src/lib/email-queue.ts  enqueueEmail(s), PRIORITY, quotaToday(); mail-cron.ts drains it; email-templates.ts
+src/lib/bulk-email.ts   audience check + recipients + queueBulk (messages.*)
+src/lib/markdown.ts     renderMarkdown (sanitising; used by previews, pages and email)
+src/lib/id-card-*.ts(x) card PNG render (next/og) + Storage cache; member-events.ts approve/reject side effects
+src/lib/home.ts         home page data; content.ts schemas + Dhaka datetime; upload-image.ts browser resize+upload
 src/middleware.ts       session refresh + route gating
-src/components/         navbar, theme toggle, sign-in button, user menu, watermark, page-shell
-supabase/migrations/    SQL migrations (001 profiles, 002 permissions, 003 public committee, 004 events, 005 gallery, 006 membership)
+src/components/         navbar, theme toggle, sign-in button, user menu, watermark, page-shell, section-nav,
+                        committee-tree, person-avatar, action-button, route-states, announcement-list,
+                        home/, admin/, ec/, member/, profile/, join/, gallery/
+supabase/migrations/    001 profiles, 002 permissions, 003 public committee, 004 events, 005 gallery, 006 membership,
+                        007 members, 008 email queue + id-cards, 009 profile visibility + avatars, 010 committee by term,
+                        011 admin read models, 012 announcements + resources, 013 home content
 supabase/seed.sql       local-only seed (db reset); never runs on db push
 public/brand/           in-data-we-trust.png (fixed watermark behind every page)
 ```
@@ -53,12 +64,20 @@ Dark `#07080C`, light `#F5F6F8`, green `#6CCB4A` (primary), blue `#1E6FE8` (`#5B
 - Events (migration 004): public sees `published` + `cancelled`; drafts only with `events.manage`. Public pages also filter status explicitly, so managers never see drafts there. URL columns are constrained to `http(s)://`. Dates are always formatted in `Asia/Dhaka` (`src/lib/event-format.ts`), never the server's timezone.
 - Gallery (migration 005): `gallery_albums` (optional `event_id`) + `gallery_photos`, managed with `gallery.manage` (seeded to events.manage holders + Media & Press + Creative Designer). Photos are visible when their album is published. List/detail read the `gallery_album_cards` view (security invoker, so RLS applies; cover = first photo by `sort_order`). Uploads go to the public `gallery` Storage bucket (10 MB, jpeg/png/webp/avif; writes need `gallery.manage`). `next/image` optimises only our Storage URLs (`remotePatterns` from `NEXT_PUBLIC_SUPABASE_URL`, `canOptimizeImage()` in `src/lib/image-src.ts`); other URLs render `unoptimized`.
 - Membership (migration 006): `/join` signs people in, then shows the application form or its status. `membership_applications` (pending → approved | rejected, or pending → withdrawn by the applicant); at most one pending/approved per person. Reviewers need `members.approve` and can never review their own (RLS + trigger). Approval sets `profiles.member_since` (not client-writable). Applying needs no permission, like editing your own profile. Form validation lives in `src/lib/membership.ts` (shared by form and action); the DB re-checks. `/join?next=…` still bounces signed-in users straight to `next`.
+- Members (007): `members` is the real membership record (supersedes `membership_applications`, kept but unused). Status pending → active | rejected, active ↔ suspended, active → alumni (nightly `refresh_alumni_status`, pg_cron). bKash TrxID + fee; `verify_payment` then `approve_member` (assigns `DSC-YYYY-NNNN`, never own). `site_settings` single row (fee, bKash number/name; super admin edits). `review_queue()`, `verify_member(code)` for /ec.
+- Email (008): `email_queue` is server-only (secret key). Everything is queued; `/api/cron/send-mail` drains it every 10 min within `DAILY_SEND_LIMIT` (Dhaka day), priority transactional > digest > bulk, 3 attempts. Bulk mail respects `profiles.email_opt_out`.
+- ID cards (008): private `id-cards` bucket, PNG cached per fingerprint (`ensureCard`). Profile (009): `show_*` toggles decide what the committee pages expose; public `avatars` bucket (own folder only).
+- Committee (010): `current_committee()` / `committee_by_term(label)` / `past_committee_terms()` return tree rows (`row_tier`, `row_order`; "equal to" positions share a row).
+- Admin (011): permission-checked definer read models `member_directory`, `member_status_counts`, `committee_candidates`, `committee_terms_admin` (`can_edit`), `audit_feed`, `audit_actions`. `log_audit_as(actor, …)` (secret key) records who did a secret-key action; use `logAudit()` in `src/lib/audit-server.ts`.
+- Announcements (012): `announcements` (audience public|members, pinned, status published|hidden, `emailed_at` server-only). Post = `announcements.post` (own edits), moderate = edit/hide/delete any. Members-only posts need an **active** member (`is_active_member()`). Read via `announcement_feed` view (adds `author_name()`, which only resolves people who posted).
+- Resources (012): `resources` pending → approved | rejected; share = `resources.post`, approve = `resources.moderate` (their own shares auto-approve). Approved visible to active + alumni members. `email_recipients(dept, batch, alumni)` (secret key) and `member_segments()` feed /ec/email.
+- Home (013): `home_blocks` (`about`, `join_cta`; seeded, edit-only, `events.manage`), `site_stats()` public counts, public `event-covers` bucket (events.manage). The gallery reuses 005's tables (no `gallery_items`).
 - Green **text** uses `text-brand-green-ink` (brand green fails contrast on the light background); `brand-green` is for fills, rings and the wordmark.
 
 ### App side
 - Route rules live in `EC_ROUTES` / `ADMIN_ROUTES` in `src/lib/permissions.ts`. To enter `/ec` or `/admin` you need access to at least one page in it; `/admin/settings` is super admin only.
 - Checks happen in three places, all reading those tables: middleware, section layouts, and each page (`await requireRoute("/admin/…")`). When you add an EC or admin page, add its rule to the table **and** call `requireRoute` in the page.
-- Server actions: `assertPermission(key)`, which throws instead of redirecting.
+- Server actions: `assertPermission(key)` / `assertAccess(req)`, which throw instead of redirecting. Return `ActionResult` (`src/lib/action-result.ts`; `friendlyDbError` maps DB errors) and toast it with sonner.
 - UI checks (`can`, `satisfies`, `visibleRoutes`) only decide what to show. RLS is the real enforcement.
 
 ## Database conventions
@@ -69,7 +88,7 @@ Dark `#07080C`, light `#F5F6F8`, green `#6CCB4A` (primary), blue `#1E6FE8` (`#5B
 - No local Docker or psql. Migrations have been tested with PGlite (`@electric-sql/pglite`) plus a stub `auth` schema (`auth.users`, `auth.uid()` reading `request.jwt.claim.sub`, roles `anon`/`authenticated`/`service_role`).
 
 ## Home hero (`src/components/hero/`)
-Port of `reference/hero.html` (three.js, pinned to 0.160.0 to match the reference). `shaders.ts` is verbatim; keep `engine.ts` close to the original so the look doesn't drift. `hero-stage.tsx` is loaded with `next/dynamic` (`ssr: false`); `hero.tsx` server-renders the loader. Real page scroll through the 160vh section drives the story (1 viewport; the stage is `fixed` until the handoff, content scrolls over it with `z-10`). Once "IN DATA we trust" forms, the canvas hides and the fixed site `Watermark` (same image, same size and centre, verified pixel-identical) takes over, then shrinks/fades to its resting opacity over the next 0.4 viewport while content (glass panels) scrolls over it; scrolling back reverses. The engine drives it via `setWatermark()` in `src/lib/watermark.ts` (CSS vars `--wm-t`, `--wm-size-t`, `--wm-on`); keep the `.wm-art` hero size in `globals.css` in sync with `imgFit(END, 0.82, 0.62)` in `engine.ts`. Assets live in `public/brand/`; `*-dark.png` files are precomputed "lifted" dark-mode variants.
+Port of `reference/hero.html` (three.js, pinned to 0.160.0 to match the reference). `shaders.ts` is verbatim; keep `engine.ts` close to the original so the look doesn't drift. `hero-stage.tsx` is loaded with `next/dynamic` (`ssr: false`); `hero.tsx` server-renders the loader. The hero section is one viewport tall (`calc(100dvh+0.25rem)`, md `calc(100dvh-1.75rem)`, pulled up under the navbar); real page scroll over `SCROLL_SPAN_VH` (0.42 viewport, smoothed by `SCROLL_FOLLOW`) drives the story. The stage is `fixed` until the handoff; content scrolls over it with `z-10`. The navbar is hidden while the loader shows (`data-hero-loader`). Once "IN DATA we trust" forms, the canvas hides and the fixed site `Watermark` (same image, same size and centre, verified pixel-identical) takes over, then shrinks/fades to its resting opacity (light 0.18, dark 0.22) over the next `FADE_SPAN_VH` (0.336 viewport) while content (glass panels) scrolls over it; scrolling back reverses. The engine drives it via `setWatermark()` in `src/lib/watermark.ts` (CSS vars `--wm-t`, `--wm-size-t`, `--wm-on`); keep the `.wm-art` hero size in `globals.css` in sync with `imgFit(END, 0.82, 0.62)` in `engine.ts`. Assets live in `public/brand/`; `*-dark.png` files are precomputed "lifted" dark-mode variants.
 
 ## Auth flow
 `SignInButton` → `signInWithOAuth({ provider: "google", redirectTo: /auth/callback?next=… })` → callback route exchanges the code and redirects to `safeNextPath(next)` (same-origin paths only). Profiles are created by the `on_auth_user_created` trigger.

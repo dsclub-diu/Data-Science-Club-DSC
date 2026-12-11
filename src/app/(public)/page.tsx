@@ -1,7 +1,12 @@
 import Link from "next/link";
 import { ArrowRight, BarChart3, Brain, Users } from "lucide-react";
 import { Hero } from "@/components/hero/hero";
+import {
+  AboutSection, AnnouncementsSection, CommitteeSection, EventsSection, GalleryStrip, JoinSection,
+} from "@/components/home/sections";
 import { Button } from "@/components/ui/button";
+import { getSession } from "@/lib/auth";
+import { getHomeData } from "@/lib/home";
 
 const PILLARS = [
   { icon: BarChart3, title: "Analytics", body: "Hands-on workshops in Python, SQL and visualization." },
@@ -9,7 +14,8 @@ const PILLARS = [
   { icon: Users, title: "Community", body: "Study groups, mentors and peers who love data." },
 ];
 
-export default function HomePage() {
+export default async function HomePage() {
+  const [home, { user }] = await Promise.all([getHomeData(), getSession()]);
   return (
     <>
       <Hero />
@@ -33,7 +39,7 @@ export default function HomePage() {
             </Button>
           </div>
         </section>
-        <section className="grid gap-4 pb-20 md:grid-cols-3">
+        <section className="grid gap-4 md:grid-cols-3" aria-label="What we do">
           {PILLARS.map(({ icon: Icon, title, body }) => (
             <div key={title} className="glass rounded-2xl p-6">
               <Icon className="size-6 text-brand-blue" />
@@ -42,6 +48,15 @@ export default function HomePage() {
             </div>
           ))}
         </section>
+        <div className="mt-16 space-y-16 pb-20 md:mt-24 md:space-y-24">
+          <AboutSection block={home.blocks.about} stats={home.stats} />
+          <AnnouncementsSection items={home.announcements} />
+          <EventsSection id="upcoming-h" title="Upcoming events" events={home.upcoming} empty="No upcoming events right now. Check back soon." />
+          <CommitteeSection committee={home.committee} />
+          <GalleryStrip photos={home.strip} />
+          <EventsSection id="past-h" title="Past events" events={home.past} past />
+          <JoinSection block={home.blocks.join_cta} signedIn={!!user} />
+        </div>
       </main>
     </>
   );

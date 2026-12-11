@@ -24,9 +24,16 @@ export type Profile = {
   department: string | null;
   batch: string | null;
   phone: string | null;
-  /** Set when a membership application is approved (migration 006). */
+  /** Set when membership is approved (approve_member, migration 007). */
   member_since: string | null;
   is_super_admin: boolean;
+  /** Visibility toggles + bulk-email opt-out (migration 009). */
+  show_department: boolean;
+  show_batch: boolean;
+  show_email: boolean;
+  show_linkedin: boolean;
+  show_phone: boolean;
+  email_opt_out: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -87,6 +94,15 @@ export async function assertPermission(permission: Permission): Promise<SignedIn
   const session = await getSession();
   if (!session.user || !can(session.access, permission)) {
     throw new Error(`Forbidden: requires ${permission}`);
+  }
+  return session as SignedIn;
+}
+
+/** For server actions: like requireAccess, but throws instead of redirecting. */
+export async function assertAccess(req: Requirement): Promise<SignedIn> {
+  const session = await getSession();
+  if (!session.user || !satisfies(session.access, req)) {
+    throw new Error(`Forbidden: requires ${JSON.stringify(req)}`);
   }
   return session as SignedIn;
 }

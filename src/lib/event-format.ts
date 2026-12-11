@@ -42,3 +42,20 @@ export function eventTiming(startsAt: string, endsAt: string, now = new Date()):
   if (now <= new Date(endsAt)) return "live";
   return "past";
 }
+
+const instant = fmt({ day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
+/** A timestamp in Dhaka time: "12 Dec 2026, 3:05 pm". */
+export function formatInstant(iso: string) {
+  return instant.format(new Date(iso));
+}
+
+const monthYear = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "long", year: "numeric" });
+/** "2027-06-01" -> "June 2027". */
+export function formatMonthYear(isoDate: string) {
+  return monthYear.format(new Date(`${isoDate}T00:00:00Z`));
+}
+
+/** "11 Dec 2026" for a timestamp, in Dhaka time. */
+export function formatDay(iso: string) {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dhaka", day: "numeric", month: "short", year: "numeric" }).format(new Date(iso));
+}

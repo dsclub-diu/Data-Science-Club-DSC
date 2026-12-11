@@ -183,3 +183,25 @@ html:has([data-hero-loader]) [data-navbar] {
   visibility: hidden;
   pointer-events: none;
 }
+
+/* Rendered markdown (announcements, email preview). Output of renderMarkdown(). */
+@layer components {
+  .md-prose { @apply text-sm leading-relaxed break-words; }
+  .md-prose > * + * { @apply mt-3; }
+  .md-prose h1, .md-prose h2, .md-prose h3 { @apply font-heading font-semibold tracking-tight; }
+  .md-prose h1 { @apply text-xl; }
+  .md-prose h2 { @apply text-lg; }
+  .md-prose h3 { @apply text-base; }
+  .md-prose a { @apply font-medium text-brand-blue underline underline-offset-2; }
+  .md-prose ul { @apply list-disc pl-5; }
+  .md-prose ol { @apply list-decimal pl-5; }
+  .md-prose li + li { @apply mt-1; }
+  .md-prose blockquote { @apply border-l-2 border-brand-green/60 pl-3 text-muted-foreground; }
+  .md-prose code { @apply rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]; }
+  .md-prose pre { @apply overflow-x-auto rounded-lg bg-muted p-3; }
+  .md-prose pre code { @apply bg-transparent p-0; }
+  .md-prose img { @apply max-h-96 rounded-lg; }
+  .md-prose hr { @apply border-border; }
+  .md-prose table { @apply w-full text-left text-xs; }
+  .md-prose th, .md-prose td { @apply border-b border-border/60 px-2 py-1; }
+}

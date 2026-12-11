@@ -1,26 +1,59 @@
 import "server-only";
+import { cache } from "react";
+import type { MemberStatus } from "@/lib/membership";
 import { createClient } from "@/lib/supabase/server";
 
-export type Application = {
-  id: string;
-  status: "pending" | "approved" | "rejected" | "withdrawn";
-  motivation: string;
-  interests: string[];
-  review_note: string | null;
-  created_at: string;
-  reviewed_at: string | null;
+export type SiteSettings = {
+  membership_fee: number;
+  bkash_number: string;
+  bkash_account_name: string;
 };
 
-/** The signed-in user's most recent application (RLS: own rows only for non-reviewers). */
-export async function getMyLatestApplication(userId: string): Promise<Application | null> {
+export type Member = {
+  id: string;
+  member_code: string | null;
+  student_id: string;
+  department: string;
+  batch: string;
+  expected_graduation: string;
+  phone: string | null;
+  university_email: string;
+  github_linkedin: string | null;
+  interests: string[];
+  photo_url: string | null;
+  status: MemberStatus;
+  rejection_reason: string | null;
+  suspension_reason: string | null;
+  bkash_number: string;
+  bkash_trxid: string;
+  fee_amount: number;
+  payment_verified_at: string | null;
+  verify_code: string;
+  approved_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export const MEMBER_COLUMNS =
+  "id, member_code, student_id, department, batch, expected_graduation, phone, university_email, github_linkedin, interests, photo_url, status, rejection_reason, suspension_reason, bkash_number, bkash_trxid, fee_amount, payment_verified_at, verify_code, approved_at, created_at, updated_at";
+
+const FALLBACK_SETTINGS: SiteSettings = { membership_fee: 205, bkash_number: "01700000000", bkash_account_name: "Data Science Club, DIU" };
+
+/** Public club settings (fee, bKash). Cached per request. */
+export const getSiteSettings = cache(async (): Promise<SiteSettings> => {
   const supabase = await createClient();
   const { data, error } = await supabase
-    .from("membership_applications")
-    .select("id, status, motivation, interests, review_note, created_at, reviewed_at")
-    .eq("member_id", userId)
-    .order("created_at", { ascending: false })
-    .limit(1)
+    .from("site_settings")
+    .select("membership_fee, bkash_number, bkash_account_name")
     .maybeSingle();
-  if (error) throw new Error(`[membership] load failed: ${error.message}`);
-  return data as Application | null;
-}
+  if (error) console.error("[settings] load failed:", error.message);
+  return (data as SiteSettings | null) ?? FALLBACK_SETTINGS;
+});
+
+/** The signed-in user's members row (RLS: own row). Cached per request. */
+export const getMyMember = cache(async (userId: string): Promise<Member | null> => {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("members").select(MEMBER_COLUMNS).eq("id", userId).maybeSingle();
+  if (error) throw new Error(`[members] load failed: ${error.message}`);
+  return data as Member | null;
+});
