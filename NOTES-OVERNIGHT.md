@@ -561,3 +561,36 @@ Use separate browsers or private windows per account. Set up roles in `/admin/co
 8. **Check it works.** /admin/settings → **Check SMTP login** should say "logged in as dsclub@diu.edu.bd (Gmail OAuth2)". Then **Send test email to me**.
 9. **Production.** Add the same values in Vercel → Project → Settings → Environment Variables (Production, and Preview if wanted) and redeploy.
 10. **If it later says `invalid_grant`**, the token was revoked (password change, removed at myaccount.google.com/permissions, admin action). Run step 6 again and update `GMAIL_REFRESH_TOKEN` in both places.
+
+## Privacy/terms pages, CI, and environment variables (2026-12-11)
+
+- `/privacy` and `/terms` (public, `src/app/(public)/privacy|terms`, shared frame `src/components/legal-page.tsx`). Contact for data requests: dsclub@diu.edu.bd. A site-wide footer (`src/components/site-footer.tsx`, in the root layout) links both.
+- CI: `.github/workflows/ci.yml` runs on push and pull_request to `main`: Node 20, `npm ci`, `tsc --noEmit`, lint, build (dummy public Supabase values), `npm run test:db`. No secrets.
+  - Several dependencies (`@supabase/supabase-js` and its parts, `puppeteer-core`) declare Node >= 22. npm only warns about that, but Node 20 has been end-of-life since April 2026. If CI misbehaves on 20, change `node-version: 20` to `22` and set Vercel's Node.js version to 22.x as well.
+- Build without `.env.local`: checked on a clean copy of the repo (only files git would commit, fresh `npm ci`, no `.env.local`, only the two `NEXT_PUBLIC_*` values set). tsc, lint, build and test:db all pass. Every page is rendered per request, so the build never connects to Supabase or SMTP; server-only values are read at request time.
+
+### Every environment variable
+
+Set these in Vercel → Project → Settings → Environment Variables (Production, and Preview if you use previews). `NEXT_PUBLIC_*` values are baked in at build time, so **redeploy after changing them**; the rest take effect on the next deploy too (Vercel injects env per deployment).
+
+| Variable | Needed | What it's for |
+|---|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | **Required** (build + runtime) | Supabase project URL. Also decides which image host `next/image` optimises. |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | **Required** (build + runtime) | Supabase publishable (anon) key, used by the browser and server with RLS. |
+| `SUPABASE_SECRET_KEY` | **Required** (runtime) | Secret key (bypasses RLS): email queue, ID cards, audit-as, admin reads. Server only; never `NEXT_PUBLIC_`. |
+| `SITE_URL` | **Required in production** | Public origin, e.g. `https://dsc.example.edu.bd`, for links in emails and ID card QR codes. Without it, `VERCEL_URL` (the per-deployment `*.vercel.app` address, set by Vercel automatically) is used, so printed QR codes would point at one deployment. Falls back to `http://localhost:3000` locally. |
+| `CRON_SECRET` | **Required** for mail sending | 16+ random characters. `/api/cron/send-mail` refuses to run without it. Vercel Cron sends it automatically; the Supabase pg_cron job reads the same value from Vault (`dsc_cron_secret`). |
+| `SMTP_USER` | **Required** for mail | Mailbox that sends: `dsclub@diu.edu.bd`. |
+| `MAIL_FROM` | **Required** for mail | `Data Science Club DIU <dsclub@diu.edu.bd>` |
+| `GMAIL_CLIENT_ID` | Mail login (preferred) | Google OAuth client (Desktop app). All three `GMAIL_*` must be set to use OAuth2. |
+| `GMAIL_CLIENT_SECRET` | Mail login (preferred) | Its secret. |
+| `GMAIL_REFRESH_TOKEN` | Mail login (preferred) | From `npm run gmail:token`. |
+| `SMTP_PASS` | Mail login (fallback) | App password; used only when the three `GMAIL_*` values are empty. Leave empty with OAuth2. |
+| `SMTP_HOST` | Optional | Default `smtp.gmail.com`. |
+| `SMTP_PORT` | Optional | Default `465` (SSL). |
+| `DAILY_SEND_LIMIT` | Optional | Emails per Dhaka day. Default `450` (under Gmail's limit). |
+| `DIGEST_HOUR_DHAKA` | Optional | Hour (0–23) after which the daily approver digest is queued. Default `9`. |
+
+Set automatically, don't add them yourself: `VERCEL_URL` (Vercel), `NODE_ENV` (Next.js). Test-only, never set in Vercel: `E2E_DIST_DIR`, `E2E_MODE`, `GMAIL_TOKEN_URL` (the e2e runner sets them; `GMAIL_TOKEN_URL` is ignored unless it's a loopback address).
+
+Not environment variables but also needed in production (Supabase → Vault, see the mail cron section): `dsc_cron_secret` (same value as `CRON_SECRET`) and `dsc_site_url` (same as `SITE_URL`).

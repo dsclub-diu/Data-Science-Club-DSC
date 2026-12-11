@@ -12,6 +12,7 @@ Data Science Club (DIU) web app: public site, member area, executive-committee (
 - nodemailer over SMTP (`src/lib/mailer.ts`)
 - next-themes (system default, choice saved in localStorage)
 
+CI: `.github/workflows/ci.yml` (push/PR to main: tsc, lint, build with dummy public env, test:db; no secrets).
 Commands: `npm run dev`, `npm run build`, `npm run lint`, `npx tsc --noEmit`, `npm run test:db` (PGlite migration/RLS suite), `npm run test:e2e` (browser specs against a local Supabase stand-in; see `tests/README.md`). Supabase CLI is a dev dependency: use `npx supabase ...`.
 Output folders (next.config.ts): `next dev --turbopack` → `.next-dev`, webpack dev → `.next-dev-webpack`, `next build`/`start` → `.next`, e2e runner → `.next-e2e` (`E2E_DIST_DIR`). Keeping them apart means a build or a second server never overwrites a running dev server.
 
@@ -22,7 +23,7 @@ Values live in `.env.local` (git-ignored). Never hardcode or commit them; `.env.
 
 ## Folders
 ```
-src/app/(public)/       / , committee, events, gallery, join, announcements   (no auth)
+src/app/(public)/       / , committee, events, gallery, join, announcements, privacy, terms   (no auth)
 src/app/(dashboard)/dashboard/  overview, id-card (+ card.png), announcements, resources, groups (+ [id]), profile,
                         approvals, announce, email, moderation, verify (+ [code])   (side nav; members + role holders)
 src/app/(admin)/admin/  members (+ export CSV), positions, committee, content, audit, settings, super-admins (side nav)
@@ -40,7 +41,7 @@ src/lib/id-card-*.ts(x) card PNG render (next/og) + Storage cache; member-events
 src/lib/groups.ts       study group schema + types
 src/lib/home.ts         home page data; content.ts schemas + Dhaka datetime; upload-image.ts browser resize+upload
 src/middleware.ts       session refresh + route gating
-src/components/         navbar, theme toggle, sign-in button, user menu, watermark, page-shell, dashboard-shell + side-nav,
+src/components/         navbar, site-footer (privacy/terms/contact), legal-page, theme toggle, sign-in button, user menu, watermark, page-shell, dashboard-shell + side-nav,
                         idle-guard + signed-out-notice (session timeouts),
                         committee-tree, person-avatar, action-button, route-states, announcement-list,
                         home/, admin/, ec/, member/, profile/, join/, gallery/

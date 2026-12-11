@@ -5,7 +5,7 @@ const go = async (p, path) => {
   return r.status();
 };
 const ROUTES = [
-  [null, "/"], [null, "/committee"], [null, "/events"], [null, "/gallery"], [null, "/join"], [null, "/announcements"],
+  [null, "/"], [null, "/committee"], [null, "/events"], [null, "/gallery"], [null, "/join"], [null, "/announcements"], [null, "/privacy"], [null, "/terms"],
   [3, "/join"], [7, "/dashboard"], [7, "/dashboard/profile"], [7, "/dashboard/id-card"], [7, "/dashboard/resources"], [3, "/dashboard/resources"],
   [2, "/dashboard/approvals"], [2, "/dashboard/verify"], [2, "/dashboard/announce"], [2, "/dashboard/email"], [2, "/dashboard/moderation"],
   [1, "/admin/members"], [1, "/admin/positions"], [1, "/admin/committee"], [1, "/admin/content"], [1, "/admin/audit"], [1, "/admin/settings"],
@@ -38,4 +38,17 @@ await p.click("button"); // dev overlay may intercept; then reload
 await go(p, "/dashboard/approvals");
 ok("recovers after fix", (await p.$eval("main", (m) => m.innerText)).includes("Approvals"));
 errs.splice(0, errs.length, ...errs.filter((e) => !/review_queue|approvals/.test(e)));
+// Privacy + terms, linked from the footer on every page (public and dashboard)
+{
+  const p = await page(null); await go(p, "/");
+  const links = await p.$$eval('footer nav[aria-label="Footer"] a', (as) => as.map((a) => a.getAttribute("href")));
+  ok(`footer links privacy, terms, contact (${links})`, links.includes("/privacy") && links.includes("/terms") && links.includes("mailto:dsclub@diu.edu.bd"));
+  await Promise.all([p.waitForNavigation({ waitUntil: "networkidle0" }), p.click('footer a[href="/privacy"]')]);
+  const t = await p.$eval("main", (e) => e.innerText);
+  ok("privacy covers the data, who sees it, and deletion", ["bKash transaction ID", "student ID", "photo", "Who sees it", "deleted", "dsclub@diu.edu.bd"].every((x) => t.includes(x)));
+  await Promise.all([p.waitForNavigation({ waitUntil: "networkidle0" }), p.click('footer a[href="/terms"]')]);
+  ok("terms page from footer", p.url().endsWith("/terms") && (await p.$eval("main h1", (e) => e.textContent)) === "Terms");
+  const m = await page(7); await go(m, "/dashboard");
+  ok("footer on the dashboard too", (await m.$$('footer a[href="/privacy"]')).length === 1);
+}
 await done();

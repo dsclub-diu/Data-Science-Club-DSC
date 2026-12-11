@@ -4,6 +4,7 @@ import { Inter, Space_Grotesk } from "next/font/google";
 import { IdleGuard } from "@/components/idle-guard";
 import { Navbar } from "@/components/navbar";
 import { SignedOutNotice } from "@/components/signed-out-notice";
+import { SiteFooter } from "@/components/site-footer";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { Watermark } from "@/components/watermark";
@@ -30,6 +31,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
           <Watermark />
           <Navbar />
           {children}
+          <SiteFooter />
           <Toaster richColors closeButton position="top-center" />
           <Suspense fallback={null}><SignedOutNotice /></Suspense>
           {user && settings && <IdleGuard timeoutMinutes={settings.idle_timeout_minutes} />}
