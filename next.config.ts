@@ -20,7 +20,13 @@ const nextConfig: NextConfig = {
       { source: "/groups/:path*", destination: "/dashboard/groups/:path*", permanent: true },
       { source: "/ec", destination: "/dashboard", permanent: true },
       { source: "/ec/resources", destination: "/dashboard/moderation", permanent: true },
-      { source: "/ec/:page(approvals|announce|email|verify)/:path*", destination: "/dashboard/:page/:path*", permanent: true },
+      { source: "/ec/:page(approvals|announce|email)/:path*", destination: "/dashboard/:page/:path*", permanent: true },
+      // The "Verify an ID" tool was removed: QR codes open the public /verify/<code> page. Older cards'
+      // QR codes (/ec/verify/<code>, /dashboard/verify/<code>) still land there; the bare tool URL goes to members.
+      { source: "/ec/verify/:code", destination: "/verify/:code", permanent: false },
+      { source: "/dashboard/verify/:code", destination: "/verify/:code", permanent: false },
+      { source: "/ec/verify", destination: "/admin/members", permanent: false },
+      { source: "/dashboard/verify", destination: "/admin/members", permanent: false },
     ];
   },
   experimental: {

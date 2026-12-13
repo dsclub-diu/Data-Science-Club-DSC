@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { ArrowUpDown, Ban, Download, IdCard, MailPlus, MoreHorizontal, Pencil, QrCode, RotateCcw, Send } from "lucide-react";
+import { ArrowUpDown, Ban, Download, ExternalLink, IdCard, MailPlus, MoreHorizontal, Pencil, QrCode, RotateCcw, Send } from "lucide-react";
 import { toast } from "sonner";
 import { editMemberDetails, emailUpdatedIdCard, regenerateCards, resendWelcomeEmail, suspendMembers, unsuspendMember } from "@/app/(admin)/admin/members/actions";
 import { PersonAvatar } from "@/components/person-avatar";
@@ -62,6 +62,16 @@ export function MemberTable({ rows, canEdit, canExport, roleSort }: {
   const [editing, setEditing] = useState<{ row: DirectoryRow; v: MemberDetailsInput } | null>(null);
   const openEdit = (r: DirectoryRow) => setEditing({ row: r, v: { student_id: r.student_id, department: r.department, batch: r.batch, expected_graduation: dateToMonth(r.expected_graduation) } });
   const setField = (k: keyof MemberDetailsInput, val: string) => setEditing((e) => (e ? { ...e, v: { ...e.v, [k]: val } } : e));
+  const [viewing, setViewing] = useState<DirectoryRow | null>(null);
+  // Open the card popup from a row click, but never from the checkbox, the actions menu,
+  // links, or anything portaled out of the row (menus, dialogs: React events bubble through portals).
+  const onRowClick = (e: React.MouseEvent<HTMLTableRowElement>, r: DirectoryRow) => {
+    const t = e.target as HTMLElement;
+    if (!e.currentTarget.contains(t)) return;
+    if (t.closest("button, a, input, label, [role=checkbox], [role=menuitem], [data-no-row-open]")) return;
+    if (window.getSelection()?.toString()) return; // selecting text, not clicking
+    setViewing(r);
+  };
   const [pending, start] = useTransition();
   const run = (fn: () => Promise<ActionResult>, after?: () => void) => start(async () => {
     const r = await fn();
@@ -112,17 +122,18 @@ export function MemberTable({ rows, canEdit, canExport, roleSort }: {
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.id} data-committee={r.position_name ? "" : undefined}
-                className={cn("border-b border-border/40 last:border-0 hover:bg-accent/40",
+              <tr key={r.id} data-committee={r.position_name ? "" : undefined} data-member-row={r.id} onClick={(e) => onRowClick(e, r)}
+                className={cn("cursor-pointer border-b border-border/40 last:border-0 hover:bg-accent/40",
                   r.position_name && "bg-brand-blue/[0.04] [&>td:first-child]:shadow-[inset_3px_0_0_var(--color-brand-blue)]")}>
                 {(canEdit || canExport) && (
-                  <td className="px-4 py-3"><Checkbox aria-label={`Select ${r.full_name ?? r.email}`} checked={selected.has(r.id)} onCheckedChange={(v) => toggle(r.id, !!v)} /></td>
+                  <td className="px-4 py-3" data-no-row-open><Checkbox aria-label={`Select ${r.full_name ?? r.email}`} checked={selected.has(r.id)} onCheckedChange={(v) => toggle(r.id, !!v)} /></td>
                 )}
                 <td className="px-3 py-3">
                   <div className="flex items-center gap-3">
                     <PersonAvatar name={r.full_name} src={r.photo_url} className="size-9" />
                     <div className="min-w-0">
-                      <p className="truncate font-medium">{r.full_name ?? "—"}</p>
+                      <button type="button" onClick={() => setViewing(r)} className="block max-w-full truncate text-left font-medium hover:text-brand-blue hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                        aria-label={`View ID card of ${r.full_name ?? r.email}`}>{r.full_name ?? "—"}</button>
                       <p className="truncate text-xs text-muted-foreground">{r.email}</p>
                     </div>
                   </div>
@@ -137,7 +148,7 @@ export function MemberTable({ rows, canEdit, canExport, roleSort }: {
                 </td>
                 <td className="px-3 py-3 whitespace-nowrap">{formatMonthYear(r.expected_graduation)}</td>
                 {canEdit && (
-                  <td className="px-3 py-3">
+                  <td className="px-3 py-3" data-no-row-open>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" aria-label={`Actions for ${r.full_name ?? r.email}`} disabled={pending}><MoreHorizontal aria-hidden /></Button></DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
@@ -165,6 +176,7 @@ export function MemberTable({ rows, canEdit, canExport, roleSort }: {
         </table>
       </div>
 
+      <MemberCardDialog row={viewing} onClose={() => setViewing(null)} />
       <Dialog open={!!suspendIds} onOpenChange={(v) => { if (!v) { setSuspendIds(null); setReason(""); } }}>
         <DialogContent>
           <DialogHeader>
@@ -220,5 +232,54 @@ export function MemberTable({ rows, canEdit, canExport, roleSort }: {
         </DialogContent>
       </Dialog>
     </section>
+  );
+}
+
+/** Popup from a row: the member's ID card (same PNG as emailed) + code, status, position, graduation. */
+function MemberCardDialog({ row: r, onClose }: { row: DirectoryRow | null; onClose: () => void }) {
+  const [img, setImg] = useState<"loading" | "ok" | "error">("loading");
+  const hasCard = !!r?.member_code && (r.status === "active" || r.status === "alumni");
+  const src = r ? `/admin/members/${r.id}/card.png?v=${encodeURIComponent(r.card_generated_at ?? "")}` : "";
+  return (
+    <Dialog open={!!r} onOpenChange={(v) => { if (!v) { onClose(); setImg("loading"); } }}>
+      <DialogContent className="sm:max-w-2xl" data-testid="member-card-dialog">
+        {r && (
+          <>
+            <DialogHeader>
+              <DialogTitle>{r.full_name ?? r.email ?? "Member"}</DialogTitle>
+              <DialogDescription>{r.email}</DialogDescription>
+            </DialogHeader>
+            {hasCard ? (
+              <div className="relative aspect-[1012/638] w-full overflow-hidden rounded-xl border border-border/60 bg-muted">
+                {img === "loading" && <div className="absolute inset-0 animate-pulse bg-muted" aria-hidden />}
+                {img === "error" ? (
+                  <p className="grid size-full place-items-center p-6 text-center text-sm text-muted-foreground">The card couldn&apos;t be loaded. Try again in a moment.</p>
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element -- private, generated PNG
+                  <img key={src} src={src} alt={`ID card of ${r.full_name ?? "member"}`} width={1012} height={638} data-testid="member-card-img"
+                    onLoad={() => setImg("ok")} onError={() => setImg("error")} className="size-full object-contain" />
+                )}
+              </div>
+            ) : (
+              <p className="rounded-xl border border-border/60 bg-muted/40 p-6 text-center text-sm text-muted-foreground">
+                No ID card: only active and alumni members have one ({r.status}).
+              </p>
+            )}
+            <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+              <div><dt className="text-xs text-muted-foreground">Code</dt><dd className="font-mono font-medium">{r.member_code ?? "—"}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Status</dt><dd><Badge variant="outline" className={cn("capitalize", STATUS_CLS[r.status])}>{r.status}</Badge></dd></div>
+              <div><dt className="text-xs text-muted-foreground">Position</dt><dd className="font-medium">{r.position_name ?? (r.status === "alumni" ? "Alumni" : "Member")}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Graduates</dt><dd className="font-medium">{formatMonthYear(r.expected_graduation)}</dd></div>
+            </dl>
+            <DialogFooter className="gap-2 sm:justify-between">
+              {hasCard ? (
+                <Button asChild variant="outline"><a href={`/admin/members/${r.id}/card.png?download`} download><Download aria-hidden /> Download card</a></Button>
+              ) : <span />}
+              <Button asChild><a href={`/admin/members/${r.id}`}><ExternalLink aria-hidden /> Open full profile</a></Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -1,6 +1,6 @@
 import "server-only";
 import { EMAIL_LOGO_CID, EMAIL_LOGO_SIZE } from "@/lib/email-logo";
-import { emailSiteUrl } from "@/lib/site-url";
+import { siteUrl } from "@/lib/site-url";
 
 /**
  * Branded, email-client-safe HTML (tables + inline styles, no web fonts).
@@ -28,7 +28,7 @@ const button = (href: string, label: string) =>
  * localhost or live, without loading remote images. White band, because the
  * logo's lettering is dark blue.
  */
-export function emailHeader(site = emailSiteUrl()): string {
+export function emailHeader(site = siteUrl()): string {
   return `<tr><td style="background:#ffffff;padding:20px 28px 16px;border-bottom:1px solid #E5E7EB">
     <a href="${esc(site)}" style="text-decoration:none;display:inline-block">
       <img src="cid:${EMAIL_LOGO_CID}" width="160" height="${Math.round(160 * EMAIL_LOGO_SIZE.height / EMAIL_LOGO_SIZE.width)}" alt="Data Science Club DIU" style="display:block;width:160px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none">
@@ -38,7 +38,7 @@ export function emailHeader(site = emailSiteUrl()): string {
 }
 
 function layout({ preheader, body, footerNote }: { preheader: string; body: string; footerNote?: string }) {
-  const site = emailSiteUrl();
+  const site = siteUrl();
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DIU Data Science Club</title></head>
 <body style="margin:0;padding:0;background:#F5F6F8;font-family:Segoe UI,Helvetica,Arial,sans-serif;color:${INK}">
 <span style="display:none!important;opacity:0;color:transparent;height:0;width:0;overflow:hidden">${esc(preheader)}</span>
@@ -56,7 +56,7 @@ const textOf = (lines: (string | null | undefined | false)[]) => lines.filter(Bo
 const first = (name: string | null | undefined) => (name ?? "").trim().split(/\s+/)[0] || "there";
 
 export function welcomeEmail(p: { name: string | null; memberCode: string; status: "active" | "alumni"; hasCard: boolean }): EmailContent {
-  const url = `${emailSiteUrl()}/dashboard/id-card`;
+  const url = `${siteUrl()}/dashboard/id-card`;
   return {
     subject: `Welcome to DIU Data Science Club, your member code is ${p.memberCode}`,
     html: layout({
@@ -73,7 +73,7 @@ export function welcomeEmail(p: { name: string | null; memberCode: string; statu
 }
 
 export function rejectionEmail(p: { name: string | null; reason: string }): EmailContent {
-  const url = `${emailSiteUrl()}/join`;
+  const url = `${siteUrl()}/join`;
   return {
     subject: "About your DIU Data Science Club membership application",
     html: layout({
@@ -89,7 +89,7 @@ export function rejectionEmail(p: { name: string | null; reason: string }): Emai
 }
 
 export function cardReissuedEmail(p: { name: string | null; memberCode: string; reason: string }): EmailContent {
-  const url = `${emailSiteUrl()}/dashboard/id-card`;
+  const url = `${siteUrl()}/dashboard/id-card`;
   return {
     subject: `Your DIU Data Science Club ID card (${p.memberCode})`,
     html: layout({
@@ -104,15 +104,15 @@ export function cardReissuedEmail(p: { name: string | null; memberCode: string; 
 
 /** Announcement or bulk message. bodyHtml must already be sanitised (renderMarkdown). */
 export function announcementEmail(p: { title: string; bodyHtml: string; bodyText: string; link?: string }): EmailContent {
-  const url = p.link ?? `${emailSiteUrl()}/announcements`;
+  const url = p.link ?? `${siteUrl()}/announcements`;
   return {
     subject: p.title,
     html: layout({
       preheader: p.bodyText.slice(0, 120),
       body: `<h1 style="margin:0 0 12px;font-size:22px">${esc(p.title)}</h1><div>${p.bodyHtml}</div>${button(url, "Open on the website")}`,
-      footerNote: `You're receiving this as a member of DIU Data Science Club. Turn off club emails on <a href="${esc(emailSiteUrl())}/dashboard/profile" style="color:${BLUE}">your profile</a>.`,
+      footerNote: `You're receiving this as a member of DIU Data Science Club. Turn off club emails on <a href="${esc(siteUrl())}/dashboard/profile" style="color:${BLUE}">your profile</a>.`,
     }),
-    text: textOf([p.title, "", p.bodyText, "", url, "", `Turn off club emails: ${emailSiteUrl()}/dashboard/profile`]),
+    text: textOf([p.title, "", p.bodyText, "", url, "", `Turn off club emails: ${siteUrl()}/dashboard/profile`]),
   };
 }
 

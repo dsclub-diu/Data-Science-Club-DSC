@@ -8,7 +8,7 @@ import { logAudit } from "@/lib/audit-server";
 import { currentPositions, dhakaToday, positionLabels } from "@/lib/card-positions";
 import { renderIdCard, type CardData } from "@/lib/id-card-render";
 import { sendNowOrQueue, type SendNowResult } from "@/lib/mail-cron";
-import { siteUrl } from "@/lib/site-url";
+import { verifyUrl } from "@/lib/site-url";
 import { createAdminClient } from "@/lib/supabase/server";
 
 export const CARD_BUCKET = "id-cards";
@@ -44,7 +44,7 @@ async function loadSource(memberId: string): Promise<Source | null> {
     positions: positionLabels(positions, m.status as string),
     status: m.status as "active" | "alumni",
     validUntil: formatMonthYear(m.expected_graduation as string),
-    verifyUrl: `${siteUrl()}/dashboard/verify/${m.verify_code}`,
+    verifyUrl: verifyUrl(m.verify_code as string),
     verifyCode: m.verify_code as string,
   };
   const fingerprint = createHash("sha256").update(JSON.stringify(data)).digest("hex").slice(0, 32);
@@ -276,4 +276,54 @@ export async function emailUpdatedCard(memberId: string): Promise<EmailCardResul
     attachments: [attachment(memberId, src.data.memberCode)],
   });
   return { ok: true, to: src.email, memberCode: src.data.memberCode, email };
+}
+
+export type RegenerateAllResult = { total: number; regenerated: number; failed: number; emailed: number; noEmail: number };
+
+/**
+ * Super admin "Regenerate all ID cards": redraw every card holder's card (active +
+ * alumni with a member code) with the current data and QR URL, replacing the stored
+ * PNG. The verify code is kept, so printed cards keep verifying. Emails the new card
+ * (queued, bulk priority, so the daily limit applies) only when `email` is set.
+ * Audited once (`id_card.regenerate_all`). Callers check permissions.
+ */
+export async function regenerateAllCards(actorId: string, { email = false } = {}): Promise<RegenerateAllResult> {
+  const admin = createAdminClient();
+  const ids: string[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await admin.from("members").select("id")
+      .in("status", ["active", "alumni"]).not("member_code", "is", null)
+      .order("id").range(from, from + 999);
+    if (error) throw new Error(`[id-card] member list failed: ${error.message}`);
+    ids.push(...(data ?? []).map((r) => r.id as string));
+    if (!data || data.length < 1000) break;
+  }
+
+  const res: RegenerateAllResult = { total: ids.length, regenerated: 0, failed: 0, emailed: 0, noEmail: 0 };
+  let next = 0;
+  const worker = async () => {
+    while (next < ids.length) {
+      const id = ids[next++]!;
+      try {
+        const src = await loadSource(id);
+        if (!src) continue;
+        await generate(id, src);
+        res.regenerated++;
+        if (!email) continue;
+        if (!src.email) { res.noEmail++; continue; }
+        await enqueueEmail({
+          ...cardReissuedEmail({ name: src.data.name, memberCode: src.data.memberCode, reason: "Your ID card was updated with a corrected QR code." }),
+          to: src.email, kind: "card_reissued", priority: PRIORITY.bulk,
+          attachments: [attachment(id, src.data.memberCode)],
+        });
+        res.emailed++;
+      } catch (e) {
+        res.failed++;
+        console.error("[id-card] regenerate all: card failed:", e instanceof Error ? e.message : e);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, ids.length) }, worker));
+  await logAudit(actorId, "id_card.regenerate_all", { ...res, email }, { table: "members" });
+  return res;
 }

@@ -1,5 +1,6 @@
 import { Download, Search } from "lucide-react";
 import { MemberTable, type DirectoryRow } from "@/components/admin/member-table";
+import { RegenerateAllCards } from "@/components/admin/regenerate-all-cards";
 import { Button } from "@/components/ui/button";
 import { requireRoute } from "@/lib/auth";
 import { MEMBER_STATUSES } from "@/lib/membership";
@@ -8,6 +9,8 @@ import { createClient } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
 
 export const metadata = { title: "Members" };
+// "Regenerate all ID cards" draws every card in one action.
+export const maxDuration = 300;
 
 const PAGE = 50;
 // "committee" isn't a status: members who currently hold a committee position (?role=committee).
@@ -60,9 +63,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           <h1 className="text-3xl font-bold">Members</h1>
           <p className="mt-1 text-muted-foreground">Search, suspend, and reissue ID cards.</p>
         </div>
-        {can(access, "members.export") && (
-          <Button asChild variant="outline"><a href={exportHref}><Download aria-hidden /> Export CSV</a></Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {access.isSuperAdmin && <RegenerateAllCards />}
+          {can(access, "members.export") && (
+            <Button asChild variant="outline"><a href={exportHref}><Download aria-hidden /> Export CSV</a></Button>
+          )}
+        </div>
       </header>
 
       {!canView ? (

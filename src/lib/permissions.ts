@@ -135,7 +135,6 @@ export const DASHBOARD_ROUTES = {
   "/dashboard/announce": { any: ["announcements.post", "announcements.moderate"] },
   "/dashboard/email": { any: ["messages.send_all", "messages.send_segment"] },
   "/dashboard/moderation": { any: ["resources.moderate"] },
-  "/dashboard/verify": { any: ["members.view"] },
 } as const satisfies Record<string, Requirement>;
 
 export const ADMIN_ROUTES = {
@@ -199,7 +198,6 @@ export const SIDE_NAV = [
       { href: "/dashboard/announce", label: "Post announcement" },
       { href: "/dashboard/email", label: "Bulk email" },
       { href: "/dashboard/moderation", label: "Resource moderation" },
-      { href: "/dashboard/verify", label: "Verify an ID" },
     ],
   },
   {

@@ -3,7 +3,7 @@
 import { usePathname } from "next/navigation";
 import {
   BadgeCheck, BookOpen, ClipboardCheck, FileText, GraduationCap, IdCard, LayoutDashboard, Mail, Megaphone,
-  Newspaper, ScanLine, ScrollText, Settings, Shield, ShieldCheck, User, Users, UsersRound,
+  Newspaper, ScrollText, Settings, Shield, ShieldCheck, User, Users, UsersRound,
 } from "lucide-react";
 import { CountBadge } from "@/components/count-badge";
 import { PrefetchLink } from "@/components/prefetch-link";
@@ -22,7 +22,6 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   "/dashboard/announce": Megaphone,
   "/dashboard/email": Mail,
   "/dashboard/moderation": BadgeCheck,
-  "/dashboard/verify": ScanLine,
   "/admin/members": Users,
   "/admin/positions": Shield,
   "/admin/committee": UsersRound,

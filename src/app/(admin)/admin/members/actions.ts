@@ -2,10 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { revalidatePublic } from "@/lib/public-cache";
-import { assertPermission } from "@/lib/auth";
+import { assertAccess, assertPermission } from "@/lib/auth";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
 import { logAudit } from "@/lib/audit-server";
-import { emailCard, emailUpdatedCard, ensureCard, resendWelcome, RESEND_WELCOME_MINUTES } from "@/lib/id-card-server";
+import { emailCard, emailUpdatedCard, ensureCard, regenerateAllCards, resendWelcome, RESEND_WELCOME_MINUTES } from "@/lib/id-card-server";
 import { logWelcome, welcomeNote } from "@/lib/welcome-result";
 import { memberDetailsSchema, monthToDate, type MemberDetailsInput } from "@/lib/membership";
 import { createClient } from "@/lib/supabase/server";
@@ -133,4 +133,25 @@ export async function editMemberDetails(id: string, input: MemberDetailsInput): 
   revalidatePath("/admin/members");
   revalidatePublic("home", "committee");
   return { ok: true, message: `Details saved (status: ${data}).` };
+}
+
+/**
+ * Super admin only: redraw every member's ID card (current data, QR from siteUrl()),
+ * replacing the stored PNG. Same verify codes. Emails members only if `email`.
+ */
+export async function regenerateAllIdCards(email: boolean): Promise<ActionResult> {
+  const { user } = await assertAccess({ superAdmin: true });
+  let r;
+  try {
+    r = await regenerateAllCards(user.id, { email: email === true });
+  } catch (e) {
+    console.error("[admin/members] regenerate all failed:", e instanceof Error ? e.message : e);
+    return { ok: false, message: "Couldn't list the members. Nothing was changed." };
+  }
+  revalidatePath("/admin/members");
+  if (!r.total) return { ok: true, message: "No active or alumni members have a card yet." };
+  const parts = [`Regenerated ${plural(r.regenerated, "card")} of ${r.total}.`];
+  if (r.failed) parts.push(`${r.failed} failed (see server logs; run it again to retry).`);
+  if (email) parts.push(`${plural(r.emailed, "email")} queued${r.noEmail ? `, ${r.noEmail} without an email address` : ""}.`);
+  return { ok: r.failed === 0 || r.regenerated > 0, message: parts.join(" ") } as ActionResult;
 }
