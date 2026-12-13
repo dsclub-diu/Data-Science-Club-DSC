@@ -93,7 +93,7 @@ export function GalleryStrip({ photos }: { photos: StripPhoto[] }) {
       <ul className="glass flex snap-x gap-3 overflow-x-auto rounded-2xl p-3 [scrollbar-width:thin]">
         {photos.map((p) => (
           <li key={p.id} className="shrink-0 snap-start">
-            <Link href={`/gallery/${p.album_slug}`} className="block overflow-hidden rounded-xl focus-visible:outline-2 focus-visible:outline-ring">
+            <Link href={`/gallery/${p.block_slug}`} className="block overflow-hidden rounded-xl focus-visible:outline-2 focus-visible:outline-ring">
               <Image src={p.image_url} alt={p.alt} width={p.width && p.height ? Math.round((p.width / p.height) * 200) : 300} height={200}
                 sizes="300px" loading="lazy" unoptimized={!canOptimizeImage(p.image_url)}
                 className="h-40 w-auto max-w-none object-cover transition-transform duration-500 hover:scale-[1.03] motion-reduce:transition-none sm:h-48" />

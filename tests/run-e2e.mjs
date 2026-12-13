@@ -41,7 +41,7 @@ const ENV = {
   PUBLIC_CACHE_SECONDS: "0",
   MAIL_FROM: "DSC Test <no-reply@example.test>",
   CRON_SECRET: "test-cron-secret-0123456789",
-  SITE_URL: BASE, DAILY_SEND_LIMIT: "450", DIGEST_HOUR_DHAKA: "0",
+  SITE_URL: BASE, DAILY_SEND_LIMIT: "450",
   NEXT_TELEMETRY_DISABLED: "1",
 };
 

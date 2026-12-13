@@ -1,35 +1,21 @@
 import "server-only";
-import { dailyLimit, enqueueEmails, PRIORITY, queueRow, type EnqueueInput, type QueuedAttachment } from "@/lib/email-queue";
-import { pendingDigestEmail } from "@/lib/email-templates";
+import { dailyLimit, queueRow, type EnqueueInput, type QueuedAttachment } from "@/lib/email-queue";
 import { describeSmtpError } from "@/lib/mail-health";
 import { sendMail, type MailAttachment } from "@/lib/mailer";
 import { createAdminClient } from "@/lib/supabase/server";
 
 const BATCH = 50;
-/** Hour (Dhaka, 0–23) after which the daily approver digest is queued. */
-const digestHour = () => {
-  const h = Number(process.env.DIGEST_HOUR_DHAKA);
-  return Number.isInteger(h) && h >= 0 && h <= 23 ? h : 9;
-};
-
 type Row = { id: number; priority: number; send_after: string; to_address: string; subject: string; html: string; text: string | null; attachments: QueuedAttachment[] };
 
-export type DrainResult = { claimed: number; sent: number; failed: number; digest: number };
+export type DrainResult = { claimed: number; sent: number; failed: number };
 
 /**
  * Drain one batch of the email queue (called every 10 minutes by the cron
- * route). Also queues the daily pending-applications digest for approvers,
- * once per Dhaka day after DIGEST_HOUR_DHAKA (default 9).
+ * route). Approvers are no longer emailed about new applications: they see
+ * the Approvals badge in the dashboard instead (approvals_badge(), 029).
  */
 export async function drainQueue(): Promise<DrainResult> {
   const admin = createAdminClient();
-  let digest = 0;
-  try {
-    digest = await maybeQueueDigest(admin);
-  } catch (e) {
-    console.error("[mail-cron] digest failed:", e instanceof Error ? e.message : e);
-  }
-
   const { data, error } = await admin.rpc("claim_email_batch", { p_daily_limit: dailyLimit(), p_max: BATCH });
   if (error) throw new Error(`[mail-cron] claim failed: ${error.message}`);
   // UPDATE … RETURNING has no order: send highest priority first.
@@ -49,7 +35,7 @@ export async function drainQueue(): Promise<DrainResult> {
     const { error: finErr } = await admin.rpc("finish_email", { p_id: m.id, p_error: err });
     if (finErr) console.error(`[mail-cron] #${m.id} finish failed:`, finErr.message);
   }
-  return { claimed: rows.length, sent, failed, digest };
+  return { claimed: rows.length, sent, failed };
 }
 
 export type SendNowResult =
@@ -95,45 +81,6 @@ async function loadAttachments(admin: ReturnType<typeof createAdminClient>, list
     out.push({ filename: a.filename, contentType: a.contentType, content: Buffer.from(await data.arrayBuffer()) });
   }
   return out;
-}
-
-const dhakaHour = () => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dhaka", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
-
-async function maybeQueueDigest(admin: ReturnType<typeof createAdminClient>): Promise<number> {
-  if (dhakaHour() < digestHour()) return 0;
-  const { data: dayStart } = await admin.rpc("dhaka_day_start");
-  const { count } = await admin.from("email_queue").select("id", { count: "exact", head: true }).eq("kind", "digest").gte("created_at", dayStart as string);
-  if ((count ?? 0) > 0) return 0;
-
-  const { data: pending, error } = await admin
-    .from("members")
-    .select("id, student_id, bkash_trxid, fee_amount, created_at")
-    .eq("status", "pending")
-    .order("created_at");
-  if (error) throw new Error(error.message);
-  if (!pending?.length) return 0;
-
-  const ids = pending.map((p) => p.id as string);
-  const trx = pending.map((p) => p.bkash_trxid as string);
-  const [{ data: names }, { data: sameTrx }, { data: settings }, { data: recipients }] = await Promise.all([
-    admin.from("profiles").select("id, full_name").in("id", ids),
-    admin.from("members").select("id, bkash_trxid").in("bkash_trxid", trx),
-    admin.from("site_settings").select("membership_fee").maybeSingle(),
-    admin.rpc("permission_holder_emails", { p_permission: "members.approve" }),
-  ]);
-  const fee = (settings?.membership_fee as number | undefined) ?? 205;
-  const nameOf = new Map((names ?? []).map((n) => [n.id as string, n.full_name as string | null]));
-  const rows = pending.map((p) => ({
-    name: nameOf.get(p.id as string) ?? null,
-    studentId: p.student_id as string,
-    trxid: p.bkash_trxid as string,
-    amount: p.fee_amount as number,
-    submittedAt: p.created_at as string,
-    flagged: (p.fee_amount as number) < fee || (sameTrx ?? []).some((o) => o.bkash_trxid === p.bkash_trxid && o.id !== p.id),
-  }));
-  const content = pendingDigestEmail({ rows, fee });
-  const to = ((recipients ?? []) as { email: string }[]).map((r) => r.email).filter(Boolean);
-  return enqueueEmails(to.map((email) => ({ ...content, to: email, kind: "digest" as const, priority: PRIORITY.digest })));
 }
 
 /**

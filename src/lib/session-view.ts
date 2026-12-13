@@ -21,6 +21,8 @@ export type SessionView =
       sideNav: SideNavGroup[];
       idleMinutes: number;
       pendingPhoto: { current: string | null; club: string } | null;
+      /** New applications since anyone opened Approvals (approvals_badge()); null without members.approve. */
+      approvals: number | null;
     };
 
 export const SIGNED_OUT: SessionView = { signedIn: false };
@@ -28,7 +30,7 @@ export const SIGNED_OUT: SessionView = { signedIn: false };
 type UserLike = { email?: string | null; user_metadata?: Record<string, unknown> | null };
 type ProfileLike = { full_name: string | null; avatar_url: string | null; pending_avatar_url: string | null } | null;
 
-export function buildSessionView(user: UserLike | null, profile: ProfileLike, access: Access, idleMinutes: number): SessionView {
+export function buildSessionView(user: UserLike | null, profile: ProfileLike, access: Access, idleMinutes: number, approvals: number | null = null): SessionView {
   if (!user) return SIGNED_OUT;
   return {
     signedIn: true,
@@ -41,6 +43,7 @@ export function buildSessionView(user: UserLike | null, profile: ProfileLike, ac
     sideNav: sideNavFor(access),
     idleMinutes,
     pendingPhoto: profile?.pending_avatar_url ? { current: profile.avatar_url, club: profile.pending_avatar_url } : null,
+    approvals,
   };
 }
 

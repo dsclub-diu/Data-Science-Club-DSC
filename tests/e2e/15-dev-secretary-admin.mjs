@@ -17,6 +17,6 @@ ok(`/admin/members opens (${status})`, status === 200 && new URL(p.url()).pathna
 ok("member list renders", (await p.$$("tbody tr")).length > 0);
 const nav = await text(p, 'aside nav[aria-label="Dashboard"]');
 ok(`side nav shows Positions (${nav})`, nav.includes("Positions"));
-// Settings is super-admin only by design (ADMIN_ROUTES), so it is not expected here.
-ok("side nav hides Settings (super admin only)", !nav.includes("Settings"));
+// Since 026 Settings needs settings.manage (not super admin), which this position has ticked; Super admins stays hidden.
+ok("side nav shows Settings (settings.manage), not Super admins", nav.includes("Settings") && !nav.includes("Super admins"));
 await done();

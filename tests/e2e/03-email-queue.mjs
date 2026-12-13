@@ -17,14 +17,11 @@ ok(`sink received ${out.length}`, out.length >= 2);
 ok("priority order: welcome before bulk", out.findIndex((m) => m.data.includes("Subject: Welcome")) < out.findIndex((m) => m.data.includes("Subject: Bulk")));
 const bad = (await sql(`select status, attempts, last_error from email_queue where to_address='att@x.test'`))[0];
 ok(`failed attachment -> retry pending ${JSON.stringify(bad)}`, bad.status === "pending" && bad.attempts === 1 && /missing/.test(bad.last_error));
-const dig = await sql(`select count(*)::int n from email_queue where kind='digest'`);
-const hour = 24; // DIGEST_HOUR_DHAKA=0 in the test env
-ok(`digest queued only after 09:00 Dhaka (hour ${hour}, ${dig[0].n} digests)`, hour >= 9 ? dig[0].n >= 2 : dig[0].n === 0);
-if (hour >= 9) {
-  const r2 = await cron(); ok("digest not queued twice", r2.body.digest === 0);
-  const d = readFileSync("smtp-out.jsonl", "utf8");
-  ok("digest mail delivered with applicant", d.includes("Pending applications") && d.includes("9F7A2B3C4D"));
-}
+// Approvers are no longer emailed about pending applications (029: Approvals badge instead).
+const r2 = await cron();
+ok("cron reports no digest", r2.status === 200 && !("digest" in r2.body));
+ok("no approval digest queued (pending applications exist)", (await sql(`select count(*)::int n from email_queue where kind='digest'`))[0].n === 0 && (await sql(`select count(*)::int n from members where status='pending'`))[0].n > 0);
+ok("no 'Pending applications' mail delivered", !readFileSync("smtp-out.jsonl", "utf8").includes("Pending applications"));
 // daily limit
 await sql(`insert into email_queue (to_address, subject, html, kind) select 'l'||g||'@x.test','L','<p>l</p>','bulk' from generate_series(1,5) g`);
 await sql(`update email_queue set sent_at = now(), status='sent' where status='sent'`);

@@ -103,7 +103,7 @@ export async function runQueueNow(): Promise<ActionResult> {
     const r = await drainQueue();
     await logAudit(user.id, "settings.run_queue", r);
     revalidatePath("/admin/settings");
-    return { ok: r.failed === 0, message: `Sent ${r.sent}, failed ${r.failed}${r.digest ? `, queued ${r.digest} digest emails` : ""}.` } as ActionResult;
+    return { ok: r.failed === 0, message: `Sent ${r.sent}, failed ${r.failed}.` } as ActionResult;
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "Queue run failed." };
   }

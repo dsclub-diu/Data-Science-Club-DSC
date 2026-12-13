@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { MapPin, Video } from "lucide-react";
+import { Link2, MapPin, Video } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { ClubEvent } from "@/lib/events";
 import { eventDateParts, eventTiming, formatEventRange } from "@/lib/event-format";
@@ -73,9 +73,14 @@ export function EventCard({ event, now, past = false }: { event: ClubEvent; now?
             {event.location && <> · <MapPin className="inline size-3.5 align-[-2px]" aria-hidden /> {event.location}</>}
           </p>
           {event.summary && <p className="mt-2 line-clamp-2 text-sm">{event.summary}</p>}
-          {event.online_url && (
+          {(event.online_url || event.registration_url) && (
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-1"><Video className="size-3.5" aria-hidden />Online</span>
+              {event.online_url && <span className="inline-flex items-center gap-1"><Video className="size-3.5" aria-hidden />Online</span>}
+              {event.registration_url && (
+                <span className="inline-flex items-center gap-1" data-testid="card-link">
+                  <Link2 className="size-3.5" aria-hidden />{past ? "Event website" : "Registration link"}
+                </span>
+              )}
             </div>
           )}
         </div>

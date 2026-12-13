@@ -1,5 +1,7 @@
-import { AlbumCard } from "@/components/gallery/album-card";
-import { getAlbums } from "@/lib/gallery";
+import { Star } from "lucide-react";
+import { BlockCard } from "@/components/gallery/album-card";
+import { PhotoGallery } from "@/components/gallery/photo-gallery";
+import { getGalleryOverview } from "@/lib/gallery";
 
 export const metadata = {
   title: "Gallery",
@@ -10,7 +12,7 @@ export const metadata = {
 export const revalidate = 60;
 
 export default async function GalleryPage() {
-  const res = await getAlbums();
+  const res = await getGalleryOverview();
 
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-12">
@@ -18,18 +20,31 @@ export default async function GalleryPage() {
         <p className="font-heading text-sm font-medium tracking-widest text-brand-blue uppercase">Gallery</p>
         <h1 className="mt-2 text-4xl font-bold md:text-5xl">Moments from the club</h1>
         <p className="mx-auto mt-3 max-w-xl text-muted-foreground">
-          Workshops, hackathons and meetups, one album at a time.
+          Workshops, hackathons and meetups, newest first.
         </p>
       </header>
 
       {!res.ok ? (
         <Notice>We couldn&apos;t load the gallery right now. Please try again later.</Notice>
-      ) : res.albums.length === 0 ? (
-        <Notice>No albums yet. Photos from our events will appear here.</Notice>
+      ) : res.blocks.length === 0 ? (
+        <Notice>No photos yet. Photos from our events will appear here.</Notice>
       ) : (
-        <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {res.albums.map((a, i) => <AlbumCard key={a.id} album={a} priority={i < 3} />)}
-        </ul>
+        <div className="space-y-12">
+          {res.featured.length > 0 && (
+            <section aria-labelledby="featured-h" data-testid="featured">
+              <h2 id="featured-h" className="mb-4 flex items-center gap-2 text-2xl font-semibold">
+                <Star className="size-5 text-brand-blue" aria-hidden /> Featured
+              </h2>
+              <PhotoGallery photos={res.featured} albumTitle="Featured" layout="featured" />
+            </section>
+          )}
+          <section aria-labelledby="blocks-h">
+            <h2 id="blocks-h" className="mb-4 text-2xl font-semibold">{res.featured.length ? "All photos" : <span className="sr-only">All photos</span>}</h2>
+            <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {res.blocks.map((b, i) => <BlockCard key={`${b.kind}:${b.slug}`} block={b} priority={i < 3} />)}
+            </ul>
+          </section>
+        </div>
       )}
     </main>
   );

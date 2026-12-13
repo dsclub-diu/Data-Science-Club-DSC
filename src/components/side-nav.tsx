@@ -5,7 +5,9 @@ import {
   BadgeCheck, BookOpen, ClipboardCheck, FileText, GraduationCap, IdCard, LayoutDashboard, Mail, Megaphone,
   Newspaper, ScanLine, ScrollText, Settings, Shield, ShieldCheck, User, Users, UsersRound,
 } from "lucide-react";
+import { CountBadge } from "@/components/count-badge";
 import { PrefetchLink } from "@/components/prefetch-link";
+import { useApprovalsBadge } from "@/components/session-provider";
 import type { SideNavGroup } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 
@@ -39,6 +41,7 @@ function activeHref(path: string, groups: SideNavGroup[]) {
 export function SideNavList({ groups, onNavigate, large = false }: { groups: SideNavGroup[]; onNavigate?: () => void; large?: boolean }) {
   const path = usePathname();
   const active = activeHref(path, groups);
+  const approvals = useApprovalsBadge();
   return (
     <div className="space-y-5">
       {groups.map((g) => (
@@ -58,6 +61,7 @@ export function SideNavList({ groups, onNavigate, large = false }: { groups: Sid
                         : "text-muted-foreground before:scale-y-0 hover:bg-foreground/[0.05] hover:text-brand-blue hover:before:scale-y-100")}>
                     <Icon className="size-4 shrink-0" aria-hidden />
                     {i.label}
+                    {i.href === "/dashboard/approvals" && <CountBadge n={approvals} label="new applications" className="ml-auto" />}
                   </PrefetchLink>
                 </li>
               );

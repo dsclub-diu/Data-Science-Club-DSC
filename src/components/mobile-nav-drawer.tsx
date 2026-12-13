@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation";
 import { LogOut } from "lucide-react";
 import { signOut } from "@/app/auth/actions";
+import { CountBadge } from "@/components/count-badge";
 import { DRAWER_ID, isActive, useLinks, type NavLink } from "@/components/nav-links";
 import { PrefetchLink } from "@/components/prefetch-link";
 import { useSessionView } from "@/components/session-provider";
@@ -39,6 +40,7 @@ export function MobileNavDrawer({ links: base, open, onOpenChange }: { links: Na
                   <PrefetchLink href={l.href} onClick={close} aria-current={on ? "page" : undefined}
                     className={cn(tap, on ? "bg-brand-green/12 font-semibold text-brand-green-ink" : "hover:bg-foreground/[0.05]")}>
                     {l.label}
+                    {!!l.badge && <CountBadge n={l.badge} label="new applications to review" className="ml-2" />}
                   </PrefetchLink>
                 </li>
               );

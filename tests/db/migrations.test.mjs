@@ -1021,6 +1021,102 @@ await throws("member can't upload a card", () => as(mk.m1, () => q(`insert into 
   await q(`delete from events where slug='sports-day'`);
 }
 
+// --- 028: event photos, taken_on, featured; public sees photos of published events only
+{
+  const evId = async (slug, status, starts) => (await as(a, () => q(`insert into events (slug,title,status,starts_at,ends_at) values ($1,$1,$2,$3,$3) returning id`, [slug, status, starts])))[0].id;
+  const pubEv = await evId("photo-walk", "published", "2026-11-07T20:00:00Z"); // Dhaka: 8 Nov 2026
+  const draftEv = await evId("secret-shoot", "draft", "2026-12-01T04:00:00Z");
+  const addPhoto = (u, cols) => as(u, () => q(`insert into gallery_photos (${Object.keys(cols).join(",")}) values (${Object.keys(cols).map((_, i) => `$${i + 1}`).join(",")}) returning id, taken_on, event_id`, Object.values(cols)));
+  const img = (n) => ({ image_url: `https://x.test/${n}.jpg`, alt: n });
+  const day = (d) => (d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : String(d).slice(0, 10));
+  const [ep] = await addPhoto(a, { ...img("ev1"), event_id: pubEv });
+  ok(`028: event photo dated by the event (Dhaka) (${day(ep.taken_on)})`, day(ep.taken_on) === "2026-11-08");
+  const [gp] = await addPhoto(a, { ...img("gen1") });
+  ok("028: general photo (no album, no event) allowed, dated", !!gp && gp.event_id === null && !!gp.taken_on);
+  await addPhoto(a, { ...img("draft1"), event_id: draftEv });
+  await addPhoto(a, { ...img("dated"), taken_on: "2020-01-02", featured_order: 10 });
+  const albumWithEvent = (await as(a, () => q(`insert into gallery_albums (slug,title,status,event_id) values ('walk-album','Walk','published',$1) returning id`, [pubEv])))[0].id;
+  const [ap] = await addPhoto(a, { ...img("alb1"), album_id: albumWithEvent });
+  ok("028: album photo takes the album's event", ap.event_id === pubEv);
+  const anonSees = (await as(null, () => q(`select alt from gallery_photos where alt in ('ev1','gen1','draft1','dated','alb1') order by alt`))).map((r) => r.alt).join();
+  ok(`028: anon sees published-event + general photos, not draft-event ones (${anonSees})`, anonSees === "alb1,dated,ev1,gen1");
+  const feed = await as(null, () => q(`select alt, event_slug, public_visible from gallery_photo_feed where alt in ('ev1','draft1')`));
+  ok("028: anon feed has no draft-event rows", feed.length === 1 && feed[0].event_slug === "photo-walk" && feed[0].public_visible === true);
+  const mgr = await as(a, () => q(`select alt, public_visible from gallery_photo_feed where alt='draft1'`));
+  ok("028: manager sees the draft-event photo, flagged not public", mgr.length === 1 && mgr[0].public_visible === false);
+  await throws("028: non-manager can't add photos", () => addPhoto(b, { ...img("hack") }), /row-level security/);
+  ok("028: non-manager can't feature a photo", (await as(b, () => q(`update gallery_photos set featured_order=1 where alt='gen1' returning id`))).length === 0);
+  ok("028: manager can feature + date a photo", (await as(a, () => q(`update gallery_photos set featured_order=20, taken_on='2026-10-01' where alt='gen1' returning id`))).length === 1);
+  await throws("028: taken_on can't be cleared", () => as(a, () => q(`update gallery_photos set taken_on=null where alt='gen1'`)), /null/);
+  const st = (await q(`select photos from site_stats()`))[0].photos;
+  const vis = (await as(null, () => q(`select count(*)::int n from gallery_photos`)))[0].n;
+  ok(`028: site_stats counts public photos (${st} = ${vis})`, Number(st) === vis);
+  // removing an event takes its own photos along, keeps album photos (event cleared)
+  await as(a, () => q(`delete from events where id=$1`, [pubEv]));
+  const left = await q(`select alt, event_id from gallery_photos where alt in ('ev1','alb1')`);
+  ok("028: event delete removes its own photos, keeps album photos", left.length === 1 && left[0].alt === "alb1" && left[0].event_id === null);
+  await q(`delete from gallery_photos where alt in ('gen1','draft1','dated','alb1')`);
+  await q(`delete from gallery_albums where id=$1`, [albumWithEvent]);
+  await q(`delete from events where id=$1`, [draftEv]);
+}
+
+// --- 029: per-person grants + Approvals badge
+{
+  const mk = async (n) => (await q(`insert into auth.users (email, raw_user_meta_data) values ($1, $2) returning id`, [`${n}@x.test`, { full_name: n }]))[0].id;
+  const quinn = await mk("quinn029"), pat = await mk("pat029"), ray = await mk("ray029");
+  const apply = (u, sid, trx) => as(u, () => q(`insert into members (student_id, department, batch, expected_graduation, university_email, bkash_number, bkash_trxid, fee_amount) values ($1,'CSE','61','2028-01-01',$2,'01712345678',$3,205) returning submitted_at`, [sid, `${sid}@x.test`, trx]));
+  await q(`insert into members (id, student_id, department, batch, expected_graduation, university_email, bkash_number, bkash_trxid, fee_amount, status) values ($1,'221-15-9029','CSE','61','2028-01-01','q@x.test','01712345678','QUINN02901',205,'active')`, [quinn]);
+  const hasP = (u, k) => as(u, () => q(`select public.has_permission($1) ok`, [k])).then((r) => r[0].ok);
+  const badge = (u) => as(u, () => q(`select public.approvals_badge() n`)).then((r) => r[0].n);
+
+  // per-person grants
+  ok("029: plain active member has no members.approve", !(await hasP(quinn, "members.approve")));
+  await throws("029: non-super-admin (GS) can't grant to a person", () => as(c, () => q(`select public.set_person_permission($1,'members.approve',true)`, [quinn])), /super admins/);
+  await throws("029: can't write person_permissions directly", () => as(c, () => q(`insert into person_permissions (profile_id, permission_key) values ($1,'members.approve')`, [quinn])), /permission denied/);
+  await throws("029: only active members can be granted", () => as(sam, () => q(`select public.set_person_permission($1,'members.approve',true)`, [pat])), /active members/);
+  await as(sam, () => q(`select public.set_person_permission($1,'members.approve',true)`, [quinn]));
+  ok("029: granted person has members.approve", await hasP(quinn, "members.approve"));
+  ok("029: ...and only that key", !(await hasP(quinn, "members.edit")));
+  ok("029: my_access lists it", (await as(quinn, () => q(`select public.my_access() a`)))[0].a.permissions.includes("members.approve"));
+  ok("029: grant is audited", (await q(`select count(*)::int n from audit_log where action='person_permissions.insert' and actor_id=$1`, [sam]))[0].n === 1);
+  ok("029: super admin lists grants", (await as(sam, () => q(`select * from person_permission_list()`))).some((r) => r.profile_id === quinn && r.permission_key === "members.approve"));
+  await throws("029: GS can't list grants", () => as(c, () => q(`select * from person_permission_list()`)), /Not allowed/);
+  await q(`update members set status='suspended' where id=$1`, [quinn]);
+  ok("029: grant pauses while suspended", !(await hasP(quinn, "members.approve")));
+  await q(`update members set status='active' where id=$1`, [quinn]);
+
+  // badge: approvers only; opening the page clears it for everyone; new applications bring it back
+  ok("029: no badge without the permission (bob)", (await badge(b)) === null);
+  await throws("029: non-approver can't clear the badge", () => as(b, () => q(`select public.mark_approvals_seen()`)), /Not allowed/);
+  await as(c, () => q(`select public.mark_approvals_seen()`));
+  ok("029: after GS opens approvals: 0 for GS, super admin and the granted member", (await badge(c)) === 0 && (await badge(sam)) === 0 && (await badge(quinn)) === 0);
+  ok("029: clearing approvals isn't audited", (await q(`select count(*)::int n from audit_log where target_table='site_settings' and new_data ? 'approvals_seen_at' and (old_data->>'approvals_seen_at') is distinct from (new_data->>'approvals_seen_at')`))[0].n === 0);
+  await apply(pat, "221-15-9030", "PATAPP0291");
+  ok("029: a new application shows 1 to every approver", (await badge(c)) === 1 && (await badge(quinn)) === 1 && (await badge(sam)) === 1);
+  await as(quinn, () => q(`select public.mark_approvals_seen()`));
+  ok("029: the granted member opening approvals clears it for all", (await badge(c)) === 0 && (await badge(sam)) === 0);
+  ok("029: the application is still pending (listed)", (await q(`select status from members where id=$1`, [pat]))[0].status === "pending");
+  // rejection doesn't bring it back; re-applying does
+  await as(c, () => q(`select public.reject_member($1,'Wrong TrxID')`, [pat]));
+  ok("029: a rejection doesn't raise the badge", (await badge(c)) === 0);
+  const before = (await q(`select submitted_at from members where id=$1`, [pat]))[0].submitted_at;
+  await as(pat, () => q(`update members set bkash_trxid='PATAPP0292' where id=$1`, [pat]));
+  const after = (await q(`select status, submitted_at from members where id=$1`, [pat]))[0];
+  ok("029: re-applying resubmits (pending, new submitted_at)", after.status === "pending" && after.submitted_at > before);
+  ok("029: ...and raises the badge", (await badge(c)) === 1);
+  await throws("029: applicant can't fake submitted_at", async () => {
+    await as(pat, () => q(`update members set submitted_at=now() + interval '1 day' where id=$1`, [pat]));
+    if ((await q(`select submitted_at from members where id=$1`, [pat]))[0].submitted_at > new Date(Date.now() + 3600e3)) throw new Error("faked");
+    throw new Error("kept");
+  }, /kept|permission denied/);
+  await apply(ray, "221-15-9031", "RAYAPP0291");
+  ok("029: two new -> 2", (await badge(c)) === 2);
+  await as(sam, () => q(`select public.set_person_permission($1,'members.approve',false)`, [quinn]));
+  ok("029: revoked -> no permission, no badge", !(await hasP(quinn, "members.approve")) && (await badge(quinn)) === null);
+  ok("029: revoke audited", (await q(`select count(*)::int n from audit_log where action='person_permissions.delete'`))[0].n === 1);
+  await q(`delete from members where id = any($1)`, [[pat, ray, quinn]]);
+}
+
 // --- Inactive position grants nothing
 await q(`update positions set active=false where name='Treasurer'`);
 ok("inactive position grants nothing", !(await has(d, "members.export")));

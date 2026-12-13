@@ -1,5 +1,6 @@
 import { Inbox } from "lucide-react";
 import { ApprovalList, type PendingApplication } from "@/components/ec/approval-list";
+import { ApprovalsSeen } from "@/components/ec/approvals-seen";
 import { requireRoute } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 
@@ -15,6 +16,7 @@ export default async function Page() {
 
   return (
     <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-10">
+      <ApprovalsSeen />
       <header className="glass rounded-2xl p-6 md:p-8">
         <h1 className="text-3xl font-bold">Approvals</h1>
         <p className="mt-2 text-muted-foreground">

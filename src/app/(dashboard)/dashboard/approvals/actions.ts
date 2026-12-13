@@ -56,3 +56,15 @@ export async function rejectAction(memberId: string, reason: string): Promise<Ac
   revalidatePublic("home");
   return { ok: true, message: "Application rejected. The applicant will be emailed the reason." };
 }
+
+/**
+ * The approvals page was opened: clear the badge for everyone (shared approvals_seen_at).
+ * Called from the browser after the page shows, not during render, so a hover prefetch doesn't clear it.
+ */
+export async function markApprovalsSeen(): Promise<ActionResult> {
+  await assertPermission("members.approve");
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("mark_approvals_seen");
+  if (error) return { ok: false, message: friendlyDbError(error) };
+  return { ok: true, message: "Seen." };
+}

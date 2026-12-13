@@ -21,7 +21,11 @@ function onContainedImage(img: HTMLImageElement, x: number, y: number) {
 const GRID_SIZES = "(min-width: 1024px) 280px, (min-width: 640px) 33vw, 50vw";
 
 /** Masonry grid of photos; clicking one opens a full-screen viewer (native <dialog>). */
-export function PhotoGallery({ photos, albumTitle }: { photos: GalleryPhoto[]; albumTitle: string }) {
+/**
+ * layout "masonry" (default): natural aspect ratios in columns.
+ * layout "featured": square grid, the first photo twice the size.
+ */
+export function PhotoGallery({ photos, albumTitle, layout = "masonry" }: { photos: GalleryPhoto[]; albumTitle: string; layout?: "masonry" | "featured" }) {
   const [open, setOpen] = useState<number | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const n = photos.length;
@@ -96,7 +100,26 @@ export function PhotoGallery({ photos, albumTitle }: { photos: GalleryPhoto[]; a
 
   return (
     <>
-      <ul className="columns-2 gap-3 sm:columns-3 lg:columns-4">
+      {layout === "featured" ? (
+        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" data-testid="photo-grid">
+          {photos.map((p, i) => (
+            <li key={p.id} className={cn(i === 0 && "col-span-2 row-span-2")}>
+              <button
+                type="button"
+                onClick={() => show(i)}
+                aria-label={`Open photo ${i + 1} of ${n}: ${p.alt}`}
+                className="group relative block aspect-square w-full overflow-hidden rounded-xl bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                <Image src={p.image_url} alt={p.alt} fill priority={i === 0}
+                  sizes={i === 0 ? "(min-width: 1024px) 560px, 100vw" : "(min-width: 1024px) 280px, (min-width: 640px) 33vw, 50vw"}
+                  unoptimized={!canOptimizeImage(p.image_url)}
+                  className="object-cover transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+      <ul className="columns-2 gap-3 sm:columns-3 lg:columns-4" data-testid="photo-grid">
         {photos.map((p, i) => (
           <li key={p.id} className="mb-3 break-inside-avoid">
             <button
@@ -132,6 +155,7 @@ export function PhotoGallery({ photos, albumTitle }: { photos: GalleryPhoto[]; a
           </li>
         ))}
       </ul>
+      )}
 
       <dialog
         ref={dialogRef}

@@ -4,11 +4,12 @@ const click = async (p, label, scope = "body") => {
   const h = (await p.evaluateHandle((s, l) => [...document.querySelector(s).querySelectorAll("button,a")].find((x) => x.textContent.trim().startsWith(l)) ?? null, scope, label)).asElement();
   if (!h) throw new Error("no button " + label); await h.click();
 };
-const navLinks = (p) => p.$$eval("header[data-navbar] nav ul a", (as) => as.map((a) => `${a.textContent.trim()}=${new URL(a.href).pathname}`));
+// Link labels without the Approvals count badge (029; spec 18 checks the badge itself).
+const navLinks = (p) => p.$$eval("header[data-navbar] nav ul a", (as) => as.map((a) => `${(a.textContent.replace(a.querySelector("[data-testid=approvals-badge]")?.textContent ?? "", "")).trim()}=${new URL(a.href).pathname}`));
 const sideNav = (p) => p.evaluate(() => {
   const nav = document.querySelector('aside nav[aria-label="Dashboard"]');
   if (!nav) return null;
-  return [...nav.querySelectorAll(":scope > div > div")].map((g) => `${g.querySelector("p").textContent}: ${[...g.querySelectorAll("a")].map((a) => a.textContent.trim()).join(", ")}`);
+  return [...nav.querySelectorAll(":scope > div > div")].map((g) => `${g.querySelector("p").textContent}: ${[...g.querySelectorAll("a")].map((a) => a.textContent.replace(a.querySelector("[data-testid=approvals-badge]")?.textContent ?? "", "").trim()).join(", ")}`);
 });
 const path = (p) => new URL(p.url()).pathname + new URL(p.url()).search;
 const close = (p) => p.browserContext().close();
@@ -30,7 +31,7 @@ const ROLES = [
   { who: 8, name: "alumni", last: "Dashboard=/dashboard", cta: "Dashboard", dash: true,
     side: ["Member: Overview, ID card, Announcements, Resources, Groups, Profile"] },
   { who: 11, name: "EC treasurer", last: "Dashboard=/dashboard", cta: "Dashboard", dash: true,
-    side: ["Member: Overview, ID card, Announcements, Resources, Groups, Profile", "Committee tools: Post announcement, Verify an ID", "Admin: Members"] },
+    side: ["Member: Overview, ID card, Announcements, Resources, Groups, Profile", "Committee tools: Post announcement, Verify an ID", "Admin: Members, Settings"] },
   { who: 10, name: "EC PR", last: "Dashboard=/dashboard", cta: "Dashboard", dash: true,
     side: ["Member: Overview, ID card, Announcements, Resources, Groups, Profile", "Committee tools: Post announcement, Bulk email", "Admin: Content"] },
   { who: 2, name: "EC GS", last: "Dashboard=/dashboard", cta: "Dashboard", dash: true,

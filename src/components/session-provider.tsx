@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import { SIGNED_OUT, type SessionView } from "@/lib/session-view";
 
@@ -49,4 +50,17 @@ export function useSessionView(): SessionView | null {
 export function SessionHydrator({ value }: { value: SessionView }) {
   useLayoutEffect(() => { setSessionView(value); }, [value]);
   return null;
+}
+
+/** The Approvals page was opened: drop this tab's badge now (the server cleared it for everyone). */
+export function clearApprovalsBadge() {
+  if (view?.signedIn && view.approvals) setSessionView({ ...view, approvals: 0 });
+}
+
+/** New applications for the badge: 0 without members.approve, and 0 while on the Approvals page itself. */
+export function useApprovalsBadge(): number {
+  const v = useSessionView();
+  const path = usePathname();
+  if (!v?.signedIn || !v.approvals || path === "/dashboard/approvals") return 0;
+  return v.approvals;
 }

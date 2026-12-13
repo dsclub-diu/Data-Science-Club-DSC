@@ -102,31 +102,6 @@ export function cardReissuedEmail(p: { name: string | null; memberCode: string; 
   };
 }
 
-export type DigestRow = { name: string | null; studentId: string; trxid: string; amount: number; flagged: boolean; submittedAt: string };
-export function pendingDigestEmail(p: { rows: DigestRow[]; fee: number }): EmailContent {
-  const url = `${emailSiteUrl()}/dashboard/approvals`;
-  const flagged = p.rows.filter((r) => r.flagged).length;
-  const list = p.rows.slice(0, 25).map((r) =>
-    `<tr><td style="padding:6px 8px;border-bottom:1px solid #E5E7EB">${esc(r.name ?? "Unnamed")}<br><span style="color:#6B7280;font-size:12px">${esc(r.studentId)}</span></td>
-     <td style="padding:6px 8px;border-bottom:1px solid #E5E7EB;font-family:Consolas,Menlo,monospace">${esc(r.trxid)}</td>
-     <td style="padding:6px 8px;border-bottom:1px solid #E5E7EB;${r.amount < p.fee ? "color:#DC2626;font-weight:600" : ""}">৳${esc(r.amount)}</td>
-     <td style="padding:6px 8px;border-bottom:1px solid #E5E7EB;color:#DC2626">${r.flagged ? "⚠" : ""}</td></tr>`).join("");
-  return {
-    subject: `${p.rows.length} membership application${p.rows.length === 1 ? "" : "s"} waiting${flagged ? ` (${flagged} flagged)` : ""}`,
-    html: layout({
-      preheader: `${p.rows.length} pending, ${flagged} flagged.`,
-      body: `<h1 style="margin:0 0 12px;font-size:20px">Pending applications</h1>
-        <p>${p.rows.length} application${p.rows.length === 1 ? " is" : "s are"} waiting for payment verification or approval.</p>
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:13px;margin-top:12px">
-          <tr style="text-align:left;color:#6B7280"><th style="padding:6px 8px">Applicant</th><th style="padding:6px 8px">TrxID</th><th style="padding:6px 8px">Amount</th><th></th></tr>${list}</table>
-        ${p.rows.length > 25 ? `<p style="color:#6B7280;font-size:13px">…and ${p.rows.length - 25} more.</p>` : ""}
-        ${button(url, "Review applications")}`,
-      footerNote: "You get this daily because your committee position can approve members.",
-    }),
-    text: textOf([`${p.rows.length} applications are waiting.`, ...p.rows.slice(0, 25).map((r) => `- ${r.name ?? "Unnamed"} (${r.studentId}) TrxID ${r.trxid} ৳${r.amount}${r.flagged ? " FLAGGED" : ""}`), `Review: ${url}`]),
-  };
-}
-
 /** Announcement or bulk message. bodyHtml must already be sanitised (renderMarkdown). */
 export function announcementEmail(p: { title: string; bodyHtml: string; bodyText: string; link?: string }): EmailContent {
   const url = p.link ?? `${emailSiteUrl()}/announcements`;

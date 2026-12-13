@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { revalidatePublic } from "@/lib/public-cache";
 import { z } from "zod";
-import { assertPermission } from "@/lib/auth";
+import { assertAccess, assertPermission } from "@/lib/auth";
 import { refreshCardsForPosition } from "@/lib/id-card-server";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
 import { isPermission } from "@/lib/permissions";
@@ -106,4 +106,16 @@ export async function setPositionPermission(positionId: string, key: string, on:
   if (error && error.code !== "23505") return { ok: false, message: friendlyDbError(error) };
   revalidatePath("/admin/positions");
   return { ok: true, message: `${on ? "Granted" : "Removed"} ${key}.` };
+}
+
+/** Grant or revoke one permission for one person (set_person_permission, 029: super admins only, audited via person_permissions). */
+export async function setPersonPermission(targetId: string, key: string, grant: boolean): Promise<ActionResult> {
+  await assertAccess({ superAdmin: true });
+  if (!/^[0-9a-f-]{36}$/i.test(targetId) || !isPermission(key)) return { ok: false, message: "Unknown person or permission." };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("set_person_permission", { p_target: targetId, p_key: key, p_grant: grant });
+  if (error) return { ok: false, message: friendlyDbError(error) };
+  revalidatePath("/admin/positions");
+  revalidatePath("/dashboard", "layout"); revalidatePath("/admin", "layout"); // the person's menus change
+  return { ok: true, message: grant ? `Granted ${key}.` : `Revoked ${key}.` };
 }

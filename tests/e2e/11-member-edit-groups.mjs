@@ -104,7 +104,9 @@ ok(`account menu links (${items})`, items.includes("Dashboard") && items.include
 // creator deletes
 await go(m, `/dashboard/groups/${gid}`); await click(m, "Delete group"); await sleep(200); await click(m, "Confirm delete group");
 await m.waitForFunction(() => location.pathname === "/dashboard/groups", { timeout: 20000 });
-ok("deleted -> back to list", (await text(m)).includes("No groups yet"));
+// The URL changes before the list (behind its loading.tsx) has rendered: wait for it.
+await m.waitForFunction(() => document.querySelector("main")?.innerText.includes("No groups yet"), { timeout: 15000 }).catch(() => {});
+{ const t = await text(m); ok(`deleted -> back to list (${t.slice(0, 80)})`, t.includes("No groups yet")); }
 
 // 375px both themes
 for (const scheme of ["dark", "light"]) {

@@ -2,13 +2,14 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, CalendarDays, ExternalLink, Images, MapPin, Video } from "lucide-react";
+import { ArrowLeft, CalendarDays, ExternalLink, Globe, Images, MapPin, Video } from "lucide-react";
 import { EventStatusBadge } from "@/components/event-card";
 import { Button } from "@/components/ui/button";
 import { eventTiming, formatEventRange } from "@/lib/event-format";
 import { getEventBySlug } from "@/lib/events";
 import { canOptimizeImage } from "@/lib/image-src";
-import { getAlbumsForEvent } from "@/lib/gallery";
+import { getEventPhotos } from "@/lib/gallery";
+import { PhotoGallery } from "@/components/gallery/photo-gallery";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -29,11 +30,12 @@ export default async function EventPage({ params }: Props) {
   const event = await getEventBySlug((await params).slug);
   if (!event) notFound();
 
-  const albums = await getAlbumsForEvent(event.id);
+  const photos = await getEventPhotos(event.id);
   const now = new Date();
   const timing = eventTiming(event.starts_at, event.ends_at, now);
   const cancelled = event.status === "cancelled";
-  const canRegister = !cancelled && timing !== "past" && event.registration_url;
+  // One link field: "Register" while the event is ahead, "Event website" once it's over.
+  const link = !cancelled && event.registration_url ? { href: event.registration_url, past: timing === "past" } : null;
   const showJoin = !cancelled && timing !== "past" && event.online_url;
 
   return (
@@ -74,12 +76,12 @@ export default async function EventPage({ params }: Props) {
             )}
           </dl>
 
-          {(canRegister || showJoin) && (
+          {(link || showJoin) && (
             <div className="mt-6 flex flex-wrap gap-3">
-              {canRegister && (
-                <Button asChild>
-                  <a href={event.registration_url!} target="_blank" rel="noopener noreferrer">
-                    Register <ExternalLink aria-hidden />
+              {link && (
+                <Button asChild variant={link.past ? "outline" : "default"}>
+                  <a href={link.href} target="_blank" rel="noopener noreferrer" data-testid="event-link">
+                    {link.past ? <><Globe aria-hidden /> Event website</> : <>Register</>} <ExternalLink aria-hidden />
                   </a>
                 </Button>
               )}
@@ -98,16 +100,14 @@ export default async function EventPage({ params }: Props) {
             <div className="mt-4 whitespace-pre-line text-muted-foreground">{event.description}</div>
           )}
 
-          {albums.length > 0 && (
-            <div className="mt-6 flex flex-wrap gap-3 border-t pt-6">
-              {albums.map((a) => (
-                <Button key={a.slug} asChild variant="outline">
-                  <Link href={`/gallery/${a.slug}`}>
-                    <Images aria-hidden /> {albums.length === 1 ? "See photos" : a.title} ({a.photo_count})
-                  </Link>
-                </Button>
-              ))}
-            </div>
+          {photos.length > 0 && (
+            <section aria-labelledby="photos-h" className="mt-8 border-t pt-6" data-testid="event-photos">
+              <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+                <h2 id="photos-h" className="flex items-center gap-2 text-xl font-semibold"><Images className="size-5 text-brand-blue" aria-hidden /> Photos</h2>
+                <Link href={`/gallery/${event.slug}`} className="text-sm font-medium text-brand-blue hover:underline">View in gallery</Link>
+              </div>
+              <PhotoGallery photos={photos} albumTitle={event.title} />
+            </section>
           )}
         </div>
       </article>

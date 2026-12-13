@@ -5,11 +5,12 @@ import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { Menu } from "lucide-react";
 import { PrefetchLink } from "@/components/prefetch-link";
-import { useSessionView } from "@/components/session-provider";
+import { CountBadge } from "@/components/count-badge";
+import { useApprovalsBadge, useSessionView } from "@/components/session-provider";
 import { Button } from "@/components/ui/button";
 import { ctaFor } from "@/lib/session-view";
 
-export type NavLink = { href: string; label: string };
+export type NavLink = { href: string; label: string; badge?: number };
 
 /** Active for the page itself and anything under it (/committee, /events/x, /dashboard/groups). */
 export const isActive = (path: string, href: string) => path === href || path.startsWith(`${href}/`);
@@ -18,8 +19,9 @@ export const isActive = (path: string, href: string) => path === href || path.st
 export function useLinks(base: NavLink[]): NavLink[] {
   const view = useSessionView();
   const cta = ctaFor(view);
-  // "View application" is a button label; in the navbar it is just Dashboard.
-  return [...base, cta.kind === "join" ? { href: "/join", label: "Join Us" } : { href: "/dashboard", label: "Dashboard" }];
+  const approvals = useApprovalsBadge();
+  // "View application" is a button label; in the navbar it is just Dashboard (+ the Approvals badge for approvers).
+  return [...base, cta.kind === "join" ? { href: "/join", label: "Join Us" } : { href: "/dashboard", label: "Dashboard", badge: approvals }];
 }
 
 /**
@@ -47,6 +49,7 @@ export function NavLinks({ links: base }: { links: NavLink[] }) {
         <li key={l.href}>
           <PrefetchLink href={l.href} aria-current={isActive(path, l.href) ? "page" : undefined} className={link}>
             {l.label}
+            {!!l.badge && <CountBadge n={l.badge} label="new applications to review" className="absolute -top-1.5 -right-1.5" />}
           </PrefetchLink>
         </li>
       ))}
@@ -72,6 +75,7 @@ export function MobileNav({ links }: { links: NavLink[] }) {
   const [open, setOpen] = useState(false);
   const [wanted, setWanted] = useState(false);
   const path = usePathname();
+  const approvals = useApprovalsBadge();
 
   useEffect(() => { setOpen(false); }, [path]);
   // Rotating to a wide screen: the drawer has no trigger there, so close it.
@@ -85,11 +89,12 @@ export function MobileNav({ links }: { links: NavLink[] }) {
   const warm = () => { if (!wanted) { setWanted(true); void loadDrawer(); } };
   return (
     <>
-      <Button variant="ghost" size="icon" className="size-10 md:hidden" aria-label={open ? "Close menu" : "Open menu"}
+      <Button variant="ghost" size="icon" className="relative size-10 md:hidden" aria-label={`${open ? "Close" : "Open"} menu${approvals > 0 ? ` (${approvals} new applications)` : ""}`}
         aria-haspopup="dialog" aria-expanded={open} aria-controls={DRAWER_ID} data-state={open ? "open" : "closed"}
         data-testid="mobile-menu-button" onPointerEnter={warm} onTouchStart={warm} onFocus={warm}
         onClick={() => { warm(); setOpen((o) => !o); }}>
         <Menu className="size-5" aria-hidden />
+        {approvals > 0 && <span aria-hidden className="absolute top-1.5 right-1.5 size-2.5 rounded-full bg-red-600 ring-2 ring-background" data-testid="menu-badge-dot" />}
       </Button>
       {wanted && <MobileNavDrawer links={links} open={open} onOpenChange={setOpen} />}
     </>

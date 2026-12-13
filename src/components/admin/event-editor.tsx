@@ -16,6 +16,7 @@ import { dhakaToday, isoToEventWhen, slugify } from "@/lib/content-data";
 import { formatEventRange } from "@/lib/event-format";
 import { canOptimizeImage } from "@/lib/image-src";
 import { uploadImage } from "@/lib/upload-image";
+import { PhotoList, PhotoUploader, type AdminPhoto } from "@/components/admin/photo-manager";
 
 export type AdminEvent = {
   id: string; slug: string; title: string; summary: string | null; description: string | null; starts_at: string; ends_at: string;
@@ -29,7 +30,7 @@ const toInput = (e: AdminEvent): EventInput => ({
 });
 const STATUS_STYLE = { draft: "secondary", published: "default", cancelled: "destructive" } as const;
 
-export function EventEditor({ events }: { events: AdminEvent[] }) {
+export function EventEditor({ events, photos = [], canGallery = false }: { events: AdminEvent[]; photos?: AdminPhoto[]; canGallery?: boolean }) {
   const [editing, setEditing] = useState<{ id: string | null; v: EventInput } | null>(null);
   return (
     <section className="space-y-4" aria-label="Events">
@@ -54,12 +55,13 @@ export function EventEditor({ events }: { events: AdminEvent[] }) {
           ))}
         </ul>
       )}
-      {editing && <EventDialog key={editing.id ?? "new"} id={editing.id} initial={editing.v} onClose={() => setEditing(null)} />}
+      {editing && <EventDialog key={editing.id ?? "new"} id={editing.id} initial={editing.v} onClose={() => setEditing(null)}
+        photos={canGallery && editing.id ? photos.filter((p) => p.event_id === editing.id) : null} canGallery={canGallery} />}
     </section>
   );
 }
 
-function EventDialog({ id, initial, onClose }: { id: string | null; initial: EventInput; onClose: () => void }) {
+function EventDialog({ id, initial, onClose, photos, canGallery }: { id: string | null; initial: EventInput; onClose: () => void; photos: AdminPhoto[] | null; canGallery: boolean }) {
   const [v, setV] = useState(initial);
   const [slugTouched, setSlugTouched] = useState(!!id);
   // New events: a past date defaults to Published (it's a record of something that happened), until the status is picked by hand.
@@ -128,7 +130,7 @@ function EventDialog({ id, initial, onClose }: { id: string | null; initial: Eve
             <input id="ev-loc" className={field} value={v.location} maxLength={200} onChange={set("location")} placeholder="DIU Smart City, Room 712" /></div>
           <div className="space-y-1.5"><label htmlFor="ev-online" className="text-sm font-medium">Online link</label>
             <input id="ev-online" type="url" className={field} value={v.online_url} onChange={set("online_url")} placeholder="https://" /></div>
-          <div className="space-y-1.5 sm:col-span-2"><label htmlFor="ev-reg" className="text-sm font-medium">Registration link</label>
+          <div className="space-y-1.5 sm:col-span-2"><label htmlFor="ev-reg" className="text-sm font-medium">Registration / website link <span className="font-normal text-muted-foreground">(optional; &ldquo;Register&rdquo; before the event, &ldquo;Event website&rdquo; after)</span></label>
             <input id="ev-reg" type="url" className={field} value={v.registration_url} onChange={set("registration_url")} placeholder="https://" /></div>
           <div className="space-y-1.5 sm:col-span-2">
             <span className="text-sm font-medium">Cover image</span>
@@ -170,6 +172,24 @@ function EventDialog({ id, initial, onClose }: { id: string | null; initial: Eve
             </Button>
           </div>
         </form>
+        <section aria-labelledby="ev-photos-h" className="space-y-3 border-t pt-4" data-testid="event-photos-admin">
+          <div>
+            <h3 id="ev-photos-h" className="font-semibold">Event photos</h3>
+            <p className="text-xs text-muted-foreground">
+              Shown on the event page and in this event&apos;s block on /gallery (only once the event is published). Each photo&apos;s date defaults to the event date.
+            </p>
+          </div>
+          {!canGallery ? (
+            <p className="text-sm text-muted-foreground">Adding photos needs the gallery permission (gallery.manage).</p>
+          ) : !id || !photos ? (
+            <p className="text-sm text-muted-foreground">Save the event first, then open it again to add photos.</p>
+          ) : (
+            <>
+              <PhotoUploader target={{ kind: "event", id }} folder={`events/${initial.slug || "event"}`} />
+              <PhotoList photos={photos} target={{ kind: "event", id }} />
+            </>
+          )}
+        </section>
       </DialogContent>
     </Dialog>
   );

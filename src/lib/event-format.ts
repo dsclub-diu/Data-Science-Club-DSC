@@ -59,7 +59,7 @@ export function formatInstant(iso: string) {
 const monthYear = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "long", year: "numeric" });
 /** "2027-06-01" -> "June 2027". */
 export function formatMonthYear(isoDate: string) {
-  return monthYear.format(new Date(`${isoDate}T00:00:00Z`));
+  return monthYear.format(new Date(`${isoDate.slice(0, 10)}T00:00:00Z`));
 }
 
 /** "11 Dec 2026" for a timestamp, in Dhaka time. */
