@@ -39,7 +39,7 @@ export default async function EventsPage() {
           </section>
 
           {events.past.length > 0 && (
-            <section aria-labelledby="past-heading">
+            <section id="past" aria-labelledby="past-heading" className="scroll-mt-24">
               <h2 id="past-heading" className="mb-4 text-2xl font-semibold">Past events</h2>
               <ul className="space-y-4">
                 {events.past.map((e) => <EventCard key={e.id} event={e} now={now} past />)}

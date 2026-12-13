@@ -59,13 +59,15 @@ export function AnnouncementsSection({ items }: { items: Announcement[] }) {
   );
 }
 
-export function EventsSection({ id, title, events, past = false, empty }: { id: string; title: string; events: ClubEvent[]; past?: boolean; empty?: string }) {
+export function EventsSection({ id, title, events, past = false, empty, href = "/events", linkText = "All events" }: {
+  id: string; title: string; events: ClubEvent[]; past?: boolean; empty?: string; href?: string; linkText?: string;
+}) {
   if (!events.length && !empty) return null;
   return (
     <section aria-labelledby={id}>
-      <SectionHead id={id} icon={CalendarDays} title={title} href="/events" linkText="All events" />
+      <SectionHead id={id} icon={CalendarDays} title={title} href={href} linkText={linkText} />
       {events.length ? (
-        <ul className="grid gap-4 lg:grid-cols-3">{events.map((e) => <EventCard key={e.id} event={e} past={past} />)}</ul>
+        <ul className="space-y-4">{events.map((e) => <EventCard key={e.id} event={e} past={past} />)}</ul>
       ) : (
         <p className="glass rounded-2xl p-8 text-center text-muted-foreground">{empty}</p>
       )}

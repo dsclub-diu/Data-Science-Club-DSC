@@ -58,7 +58,7 @@ export default async function EventPage({ params }: Props) {
           <dl className="mt-5 space-y-2 text-sm">
             <div className="flex items-start gap-2">
               <dt><CalendarDays className="mt-0.5 size-4 text-brand-blue" aria-label="When" /></dt>
-              <dd>{formatEventRange(event.starts_at, event.ends_at)} <span className="text-muted-foreground">(Dhaka time)</span></dd>
+              <dd>{formatEventRange(event.starts_at, event.ends_at, event.all_day)}{!event.all_day && <> <span className="text-muted-foreground">(Dhaka time)</span></>}</dd>
             </div>
             {event.location && (
               <div className="flex items-start gap-2">

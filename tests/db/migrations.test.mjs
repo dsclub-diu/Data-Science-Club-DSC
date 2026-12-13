@@ -1010,6 +1010,17 @@ await throws("member can't upload a card", () => as(mk.m1, () => q(`insert into 
   await q(`update site_settings set membership_fee=205, idle_timeout_minutes=30`);
 }
 
+// --- 027: all-day events (date only)
+{
+  ok("027: all_day defaults to false", (await q(`select all_day from events where slug='intro-to-pandas'`))[0].all_day === false);
+  const ins = await as(a, () => q(`insert into events (slug,title,status,starts_at,ends_at,all_day) values ('sports-day','Sports day','published','2026-07-11T18:00:00Z','2026-07-12T17:59:59.999Z',true) returning all_day`));
+  ok("027: manager can insert an all-day event", ins[0]?.all_day === true);
+  ok("027: manager can update all_day", (await as(a, () => q(`update events set all_day=false where slug='sports-day' returning all_day`)))[0]?.all_day === false);
+  ok("027: non-manager can't update all_day", (await as(b, () => q(`update events set all_day=true where slug='sports-day' returning id`))).length === 0);
+  ok("027: anon reads all_day of published events", (await as(null, () => q(`select all_day from events where slug='sports-day'`))).length === 1);
+  await q(`delete from events where slug='sports-day'`);
+}
+
 // --- Inactive position grants nothing
 await q(`update positions set active=false where name='Treasurer'`);
 ok("inactive position grants nothing", !(await has(d, "members.export")));

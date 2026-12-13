@@ -55,9 +55,9 @@ export default async function HomePage() {
           <AboutSection block={home.blocks.about} stats={home.stats} />
           <AnnouncementsSection items={home.announcements} />
           <EventsSection id="upcoming-h" title="Upcoming events" events={home.upcoming} empty="No upcoming events right now. Check back soon." />
+          <EventsSection id="past-h" title="Past events" events={home.past} past href="/events#past" linkText="All past events" />
           <CommitteeSection committee={home.committee} />
           <GalleryStrip photos={home.strip} />
-          <EventsSection id="past-h" title="Past events" events={home.past} past />
           <JoinSection block={home.blocks.join_cta} />
         </div>
       </main>

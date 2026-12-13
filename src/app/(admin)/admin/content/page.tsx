@@ -27,7 +27,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
   let body: React.ReactNode = null;
   if (tab === "events") {
     const { data, error } = await supabase.from("events")
-      .select("id, slug, title, summary, description, starts_at, ends_at, location, online_url, registration_url, cover_image_url, status")
+      .select("id, slug, title, summary, description, starts_at, ends_at, location, online_url, registration_url, cover_image_url, all_day, status")
       .order("starts_at", { ascending: false }).limit(200);
     if (error) throw new Error(`[admin/content] events failed: ${error.message}`);
     body = <EventEditor events={(data ?? []) as AdminEvent[]} />;

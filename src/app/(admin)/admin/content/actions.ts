@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { revalidatePublic } from "@/lib/public-cache";
 import { assertPermission } from "@/lib/auth";
 import { friendlyDbError, type ActionResult } from "@/lib/action-result";
-import { albumSchema, dhakaInputToIso, eventSchema, photoSchema, storagePathOf, type AlbumInput, type EventInput, type PhotoInput } from "@/lib/content";
+import { albumSchema, eventSchema, photoSchema, storagePathOf, type AlbumInput, type EventInput, type PhotoInput } from "@/lib/content";
 import { createClient } from "@/lib/supabase/server";
 
 /** All writes use the caller's session: RLS (events.manage / gallery.manage) is the real check. */
@@ -20,15 +20,15 @@ export async function saveEvent(id: string | null, input: EventInput): Promise<A
   await assertPermission("events.manage");
   const p = eventSchema.safeParse(input);
   if (!p.success) return { ok: false, message: p.error.issues[0]!.message };
-  const { starts_local, ends_local, ...rest } = p.data;
-  const row = { ...rest, starts_at: dhakaInputToIso(starts_local), ends_at: dhakaInputToIso(ends_local) };
+  const row = p.data;
   const supabase = await createClient();
   const { data, error } = await (id ? supabase.from("events").update(row).eq("id", id) : supabase.from("events").insert(row)).select("id");
   if (error) return fail(error);
   if (!data?.length) return { ok: false, message: "Event not found." };
   refreshPublic();
   revalidatePath(`/events/${row.slug}`);
-  return { ok: true, message: id ? "Event saved." : row.status === "draft" ? "Draft created." : "Event published." };
+  const message = row.status === "draft" ? (id ? "Saved as draft." : "Draft created.") : row.status === "published" ? "Event published." : "Event saved.";
+  return { ok: true, message };
 }
 
 export async function deleteEvent(id: string): Promise<ActionResult> {

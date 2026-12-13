@@ -13,11 +13,18 @@ const time = fmt({ hour: "numeric", minute: "2-digit", hour12: true });
 const month = fmt({ month: "short" });
 const day = fmt({ day: "numeric" });
 
-/** "Fri, 12 Dec 2026 · 3:00 pm – 5:00 pm" (spans days: "… → Sat, 13 Dec 2026 · 1:00 pm") */
-export function formatEventRange(startsAt: string, endsAt: string) {
+/**
+ * "Fri, 12 Dec 2026 · 3:00 pm – 5:00 pm" (spans days: "… → Sat, 13 Dec 2026 · 1:00 pm").
+ * All-day events show the date only: "Sun, 12 Jul 2026" (or "Sun, 12 Jul 2026 → Mon, 13 Jul 2026").
+ * A timed event without an end time (ends when it starts): "Fri, 12 Dec 2026 · 3:00 pm".
+ */
+export function formatEventRange(startsAt: string, endsAt: string, allDay = false) {
   const s = new Date(startsAt),
     e = new Date(endsAt);
-  if (dayKey.format(s) === dayKey.format(e)) {
+  const sameDay = dayKey.format(s) === dayKey.format(e);
+  if (allDay) return sameDay ? date.format(s) : `${date.format(s)} → ${date.format(e)}`;
+  if (startsAt === endsAt || s.getTime() === e.getTime()) return `${date.format(s)} · ${time.format(s)}`;
+  if (sameDay) {
     return `${date.format(s)} · ${time.format(s)} – ${time.format(e)}`;
   }
   return `${date.format(s)} · ${time.format(s)} → ${date.format(e)} · ${time.format(e)}`;

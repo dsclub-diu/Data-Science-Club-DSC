@@ -14,11 +14,12 @@ export type ClubEvent = {
   online_url: string | null;
   registration_url: string | null;
   cover_image_url: string | null;
+  all_day: boolean;
   status: "published" | "cancelled";
 };
 
 const COLUMNS =
-  "id, slug, title, summary, description, starts_at, ends_at, location, online_url, registration_url, cover_image_url, status";
+  "id, slug, title, summary, description, starts_at, ends_at, location, online_url, registration_url, cover_image_url, all_day, status";
 /** Public pages never show drafts, even to managers (RLS would let them see drafts). */
 const PUBLIC_STATUSES = ["published", "cancelled"];
 const PAST_LIMIT = 24;
@@ -27,13 +28,16 @@ export type EventsList =
   | { ok: true; upcoming: ClubEvent[]; past: ClubEvent[] }
   | { ok: false };
 
-/** Upcoming (incl. happening now) soonest first; recent past events newest first. Cached (public). */
+/**
+ * Upcoming (incl. happening now; published + cancelled, so attendees see a cancellation) soonest first;
+ * recent past events (published only) newest first. Cached (public).
+ */
 const loadEvents = publicCached(async () => {
   const supabase = createPublicClient();
   const iso = new Date().toISOString();
   const [upcoming, past] = await Promise.all([
     supabase.from("events").select(COLUMNS).in("status", PUBLIC_STATUSES).gte("ends_at", iso).order("starts_at", { ascending: true }),
-    supabase.from("events").select(COLUMNS).in("status", PUBLIC_STATUSES).lt("ends_at", iso).order("starts_at", { ascending: false }).limit(PAST_LIMIT),
+    supabase.from("events").select(COLUMNS).eq("status", "published").lt("ends_at", iso).order("starts_at", { ascending: false }).limit(PAST_LIMIT),
   ]);
   if (upcoming.error || past.error) throw new Error(`[events] load failed: ${(upcoming.error ?? past.error)?.message}`);
   return { upcoming: upcoming.data as ClubEvent[], past: past.data as ClubEvent[] };
