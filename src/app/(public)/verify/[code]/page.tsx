@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { BadgeCheck, GraduationCap, Mail, Phone, ShieldX } from "lucide-react";
+import { BadgeCheck, CloudOff, GraduationCap, Mail, Phone, ShieldX } from "lucide-react";
 import { PersonAvatar } from "@/components/person-avatar";
 import { formatMonthYear } from "@/lib/event-format";
 import { cn } from "@/lib/utils";
@@ -9,9 +9,10 @@ export const metadata: Metadata = {
   title: "Verify ID card",
   robots: { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false } },
 };
-// Static per code: rendered on first scan, then cached (ISR) for 5 minutes; membership, profile and
-// committee changes purge it (revalidatePublic "verify" / "committee"). Codes are never prebuilt.
-export const revalidate = 300;
+// Static per code, no session: rendered on first scan, then cached (ISR) for a minute (short, so a
+// "try again" page after a failed lookup doesn't linger); membership, profile and committee changes
+// purge it at once (revalidatePublic "verify" / "committee"). Codes are never prebuilt.
+export const revalidate = 60;
 export const dynamicParams = true;
 export async function generateStaticParams() {
   return [];
@@ -26,9 +27,21 @@ const STATUS = {
 /** Public page the ID card's QR opens. No login; public fields only. */
 export default async function VerifyPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
-  const res = await verifyCode(decodeURIComponent(code).slice(0, 64));
+  const res = await verifyCode(code); // never throws
   const m = res.result === "ok" ? res.member : null;
   const valid = !!m && m.status !== "suspended";
+
+  if (res.result === "error") {
+    return (
+      <main className="mx-auto w-full max-w-xl px-4 py-10 md:py-14">
+        <section role="status" data-testid="verify-banner" data-valid="error" className="glass rounded-2xl p-8 text-center">
+          <CloudOff className="mx-auto size-10 text-muted-foreground" aria-hidden />
+          <h1 className="mt-3 text-2xl font-bold">We couldn&apos;t check this card right now</h1>
+          <p className="mt-2 text-muted-foreground">Please try again in a minute. If it keeps happening, contact the club.</p>
+        </section>
+      </main>
+    );
+  }
 
   return (
     <main className="mx-auto w-full max-w-xl px-4 py-10 md:py-14">
