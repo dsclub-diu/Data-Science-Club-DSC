@@ -227,3 +227,26 @@ html:has([data-hero-loader]) [data-navbar] {
   .md-prose table { @apply w-full text-left text-xs; }
   .md-prose th, .md-prose td { @apply border-b border-border/60 px-2 py-1; }
 }
+
+/* Home gallery marquee (src/components/gallery/photo-gallery.tsx, layout "marquee"):
+   the track holds two identical sets, so sliding by -50% loops seamlessly. */
+@keyframes marquee {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-50%, 0, 0); }
+}
+.marquee-track { animation: marquee var(--marquee-duration, 60s) linear infinite; will-change: transform; }
+.marquee-track[data-reverse] { animation-direction: reverse; }
+.marquee:hover .marquee-track,
+.marquee:focus-within .marquee-track,
+.marquee[data-paused] .marquee-track { animation-play-state: paused; }
+
+/* Committee tree (src/components/committee-tree.tsx, animated): rows fade/slide in,
+   connectors draw in. Hidden only when JS runs (it reveals them) and motion is allowed. */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  .tree-anim .tree-row:not([data-shown]) .tree-item { opacity: 0; transform: translateY(18px); }
+  .tree-anim .tree-row:not([data-shown]) .tree-line-v { transform: scaleY(0); }
+  .tree-anim .tree-row:not([data-shown]) .tree-line-h { transform: scaleX(0); }
+  .tree-anim .tree-item { transition: opacity 0.6s ease-out, transform 0.6s cubic-bezier(0.22, 1, 0.36, 1); transition-delay: calc(var(--i, 0) * 70ms + 150ms); }
+  .tree-anim .tree-line-v { transform-origin: top; transition: transform 0.45s ease-out; }
+  .tree-anim .tree-line-h { transform-origin: center; transition: transform 0.6s ease-out 0.1s; }
+}

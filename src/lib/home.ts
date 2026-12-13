@@ -7,7 +7,7 @@ import { createPublicClient, publicCached } from "@/lib/public-cache";
 
 export type HomeBlock = { id: string; title: string; body: string };
 export type SiteStats = { members: number; alumni: number; events_held: number; upcoming_events: number; photos: number; committee: number };
-export type StripPhoto = { id: string; image_url: string; alt: string; width: number | null; height: number | null; block_slug: string };
+export type StripPhoto = { id: string; image_url: string; alt: string; caption: string | null; width: number | null; height: number | null; block_slug: string };
 
 /** Everything the home page needs, loaded in parallel. Each part degrades to empty on error. */
 export async function getHomeData() {
@@ -24,7 +24,7 @@ export async function getHomeData() {
     stats: s ? (Object.fromEntries(Object.entries(s).map(([k, v]) => [k, Number(v)])) as SiteStats) : null,
     upcoming: events.ok ? events.upcoming.filter((e) => e.status === "published").slice(0, 3) : [],
     past: events.ok ? events.past.filter((e) => e.status === "published").slice(0, 3) : [],
-    committee: committee.ok ? { rows: committee.rows.slice(0, 3), termLabel: committee.termLabel, count: committee.count } : null,
+    committee: committee.ok ? { rows: committee.rows, termLabel: committee.termLabel, count: committee.count } : null,
     announcements,
     strip,
   };
@@ -51,7 +51,7 @@ async function loadBlocksAndStats() {
 const galleryStrip = async (limit = 12): Promise<StripPhoto[]> => {
   try {
     return (await getLatestPhotos(limit)).map((p) => ({
-      id: p.id, image_url: p.image_url, alt: p.alt, width: p.width, height: p.height,
+      id: p.id, image_url: p.image_url, alt: p.alt, caption: p.caption, width: p.width, height: p.height,
       block_slug: p.event_slug ?? p.album_slug ?? GENERAL_SLUG,
     }));
   } catch (e) {

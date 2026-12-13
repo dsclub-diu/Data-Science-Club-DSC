@@ -129,7 +129,7 @@ ok("live counts", /Active members/.test(t) && /Events held/.test(t));
 ok("announcement card", t.includes("Welcome to the new website"));
 ok("upcoming event", t.includes("Intro to Kaggle Night"));
 ok("committee preview (non-interactive) + link", t.includes("Meet all") && (await h.$$('section[aria-labelledby="com-h"] ol button')).length === 0);
-ok("gallery strip", (await h.$$('section[aria-labelledby="gal-h"] img')).length === 2);
+ok("gallery strip", (await h.$$('section[aria-labelledby="gal-h"] [data-marquee-item=main] img')).length === 2);
 ok("join CTA anon", t.includes("Join Us"));
 await shot(h, "s9-home-dark-anon");
 const stats = (await sql(`select * from site_stats()`))[0];

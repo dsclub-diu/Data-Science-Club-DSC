@@ -40,8 +40,8 @@ export default async function GalleryPage() {
           )}
           <section aria-labelledby="blocks-h">
             <h2 id="blocks-h" className="mb-4 text-2xl font-semibold">{res.featured.length ? "All photos" : <span className="sr-only">All photos</span>}</h2>
-            <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {res.blocks.map((b, i) => <BlockCard key={`${b.kind}:${b.slug}`} block={b} priority={i < 3} />)}
+            <ul className="grid gap-6 md:grid-cols-2">
+              {res.blocks.map((b, i) => <BlockCard key={`${b.kind}:${b.slug}`} block={b} priority={i < 2} />)}
             </ul>
           </section>
         </div>

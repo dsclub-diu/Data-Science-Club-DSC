@@ -22,7 +22,8 @@ export default async function HomePage() {
   return (
     <>
       <Hero />
-      <main className="relative z-10 mx-auto w-full max-w-6xl px-4">
+      <main className="relative z-10 w-full">
+        <div className="mx-auto w-full max-w-6xl px-4">
         <section className="glass my-16 rounded-2xl p-8 md:my-24 md:p-12">
           <p className="font-heading text-sm font-medium tracking-widest text-brand-blue uppercase">
             Daffodil International University
@@ -51,13 +52,17 @@ export default async function HomePage() {
             </div>
           ))}
         </section>
-        <div className="mt-16 space-y-16 pb-20 md:mt-24 md:space-y-24">
+        <div className="mt-16 space-y-16 md:mt-24 md:space-y-24">
           <AboutSection block={home.blocks.about} stats={home.stats} />
           <AnnouncementsSection items={home.announcements} />
           <EventsSection id="upcoming-h" title="Upcoming events" events={home.upcoming} empty="No upcoming events right now. Check back soon." />
           <EventsSection id="past-h" title="Past events" events={home.past} past href="/events#past" linkText="All past events" />
           <CommitteeSection committee={home.committee} />
-          <GalleryStrip photos={home.strip} />
+        </div>
+        </div>
+        {/* Full width: the marquee runs edge to edge. */}
+        {home.strip.length > 0 && <div className="mt-16 md:mt-24"><GalleryStrip photos={home.strip} /></div>}
+        <div className="mx-auto w-full max-w-6xl px-4 pt-16 pb-20 md:pt-24">
           <JoinSection block={home.blocks.join_cta} />
         </div>
       </main>

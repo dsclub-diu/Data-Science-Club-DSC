@@ -24,8 +24,9 @@ const GRID_SIZES = "(min-width: 1024px) 280px, (min-width: 640px) 33vw, 50vw";
 /**
  * layout "masonry" (default): natural aspect ratios in columns.
  * layout "featured": square grid, the first photo twice the size.
+ * layout "marquee": endless sideways rows (home page); a static swipeable row with reduced motion.
  */
-export function PhotoGallery({ photos, albumTitle, layout = "masonry" }: { photos: GalleryPhoto[]; albumTitle: string; layout?: "masonry" | "featured" }) {
+export function PhotoGallery({ photos, albumTitle, layout = "masonry" }: { photos: GalleryPhoto[]; albumTitle: string; layout?: "masonry" | "featured" | "marquee" }) {
   const [open, setOpen] = useState<number | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const n = photos.length;
@@ -100,7 +101,9 @@ export function PhotoGallery({ photos, albumTitle, layout = "masonry" }: { photo
 
   return (
     <>
-      {layout === "featured" ? (
+      {layout === "marquee" ? (
+        <Marquee photos={photos} onOpen={show} />
+      ) : layout === "featured" ? (
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" data-testid="photo-grid">
           {photos.map((p, i) => (
             <li key={p.id} className={cn(i === 0 && "col-span-2 row-span-2")}>
@@ -232,6 +235,86 @@ function NavButton({ side, onClick, label }: { side: "left" | "right"; onClick: 
       )}
     >
       <Icon className="size-6" aria-hidden />
+    </button>
+  );
+}
+
+const MARQUEE_SIZES = "(min-width: 640px) 560px, 360px";
+
+/**
+ * Endless marquee: each row's items are repeated until the row is long enough,
+ * then the whole set is rendered twice and the track slides by -50% (exactly one
+ * set, because each item carries its own right padding instead of a flex gap),
+ * so the loop never jumps. 8+ photos make two rows moving in opposite directions.
+ * Paused on hover, keyboard focus and touch. With prefers-reduced-motion the
+ * animated rows are hidden and one plain horizontally scrollable row shows instead.
+ */
+function Marquee({ photos, onOpen }: { photos: GalleryPhoto[]; onOpen: (i: number) => void }) {
+  const [paused, setPaused] = useState(false);
+  const resume = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(resume.current), []);
+  const indexed = photos.map((p, i) => ({ p, i }));
+  const rows = photos.length >= 8 ? [indexed.filter((x) => x.i % 2 === 0), indexed.filter((x) => x.i % 2 === 1)] : [indexed];
+  const n = photos.length;
+
+  return (
+    <div
+      data-testid="marquee"
+      onTouchStart={() => { clearTimeout(resume.current); setPaused(true); }}
+      onTouchEnd={() => { clearTimeout(resume.current); resume.current = setTimeout(() => setPaused(false), 2500); }}
+    >
+      <div className="marquee space-y-3 motion-reduce:hidden" data-paused={paused || undefined}>
+        {rows.map((row, r) => {
+          // At least 6 items per set so one set is wider than any screen.
+          const set = Array.from({ length: Math.ceil(6 / row.length) }, () => row).flat();
+          return (
+            <div key={r} className="overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_4%,black_96%,transparent)]">
+              <ul
+                className="marquee-track flex w-max"
+                data-reverse={r % 2 === 1 || undefined}
+                style={{ "--marquee-duration": `${set.length * 7}s` } as React.CSSProperties}
+              >
+                {[0, 1].map((copy) =>
+                  set.map(({ p, i }, k) => {
+                    // Only the first occurrence of each photo is reachable; the rest are visual copies.
+                    const extra = copy === 1 || k >= row.length;
+                    return (
+                      <li key={`${copy}-${k}`} className="shrink-0 pr-3" aria-hidden={extra || undefined} data-marquee-item={extra ? "copy" : "main"}>
+                        <MarqueePhoto p={p} label={`Open photo ${i + 1} of ${n}: ${p.alt}`} onClick={() => onOpen(i)} tabIndex={extra ? -1 : undefined} />
+                      </li>
+                    );
+                  }),
+                )}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+      <ul data-testid="marquee-static" className="hidden snap-x gap-3 overflow-x-auto px-4 pb-2 [scrollbar-width:thin] motion-reduce:flex">
+        {indexed.map(({ p, i }) => (
+          <li key={p.id} className="shrink-0 snap-start">
+            <MarqueePhoto p={p} label={`Open photo ${i + 1} of ${n}: ${p.alt}`} onClick={() => onOpen(i)} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function MarqueePhoto({ p, label, onClick, tabIndex }: { p: GalleryPhoto; label: string; onClick: () => void; tabIndex?: number }) {
+  const h = 380;
+  const w = p.width && p.height ? Math.round((p.width / p.height) * h) : Math.round((h * 4) / 3);
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      tabIndex={tabIndex}
+      aria-label={label}
+      className="group block overflow-hidden rounded-2xl bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+    >
+      <Image src={p.image_url} alt={p.alt} width={w} height={h} sizes={MARQUEE_SIZES} loading="lazy"
+        unoptimized={!canOptimizeImage(p.image_url)}
+        className="h-[260px] w-auto max-w-none object-cover transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transition-none sm:h-[380px]" />
     </button>
   );
 }
