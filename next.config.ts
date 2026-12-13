@@ -12,6 +12,14 @@ const supabase = process.env.NEXT_PUBLIC_SUPABASE_URL ? new URL(process.env.NEXT
 const nextConfig: NextConfig = {
   // The member area and committee tools moved under /dashboard. Old links
   // (emails, bookmarks, QR codes printed on ID cards: /ec/verify/<code>) keep working.
+  // /committee?term=X → the static /committee/term/X (the address bar keeps the query URL).
+  async rewrites() {
+    return {
+      beforeFiles: [
+        { source: "/committee", has: [{ type: "query", key: "term", value: "(?<term>.+)" }], destination: "/committee/term/:term" },
+      ],
+    };
+  },
   async redirects() {
     return [
       { source: "/profile", destination: "/dashboard/profile", permanent: true },

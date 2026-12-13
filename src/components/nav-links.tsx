@@ -10,7 +10,7 @@ import { useApprovalsBadge, useSessionView } from "@/components/session-provider
 import { Button } from "@/components/ui/button";
 import { ctaFor } from "@/lib/session-view";
 
-export type NavLink = { href: string; label: string; badge?: number };
+export type NavLink = { href: string; label: string; badge?: number; /** Account link (Join Us / Dashboard) */ account?: boolean; /** Session not known yet */ pending?: boolean };
 
 /** Active for the page itself and anything under it (/committee, /events/x, /dashboard/groups). */
 export const isActive = (path: string, href: string) => path === href || path.startsWith(`${href}/`);
@@ -21,7 +21,8 @@ export function useLinks(base: NavLink[]): NavLink[] {
   const cta = ctaFor(view);
   const approvals = useApprovalsBadge();
   // "View application" is a button label; in the navbar it is just Dashboard (+ the Approvals badge for approvers).
-  return [...base, cta.kind === "join" ? { href: "/join", label: "Join Us" } : { href: "/dashboard", label: "Dashboard", badge: approvals }];
+  const pending = view === null;
+  return [...base, cta.kind === "join" ? { href: "/join", label: "Join Us", account: true, pending } : { href: "/dashboard", label: "Dashboard", badge: approvals, account: true }];
 }
 
 /**
@@ -46,11 +47,21 @@ export function NavLinks({ links: base }: { links: NavLink[] }) {
   return (
     <ul className="hidden items-center gap-2 text-base md:flex lg:gap-4 lg:text-lg">
       {links.map((l) => (
-        <li key={l.href}>
-          <PrefetchLink href={l.href} aria-current={isActive(path, l.href) ? "page" : undefined} className={link}>
-            {l.label}
-            {!!l.badge && <CountBadge n={l.badge} label="new applications to review" className="absolute -top-1.5 -right-1.5" />}
-          </PrefetchLink>
+        // The account slot is as wide as its widest label ("Dashboard"), so Join Us / Dashboard /
+        // the placeholder never move the other links.
+        <li key={l.account ? "account" : l.href} className={l.account ? "flex min-w-[7.25rem] justify-center lg:min-w-[8.25rem]" : undefined}>
+          {l.pending ? (
+            // Neutral until the session is known (static pages can't tell on the server).
+            <span aria-hidden data-testid="nav-account-placeholder" className="relative block rounded-md px-3.5 py-2">
+              <span className="invisible">Dashboard</span>
+              <span className="absolute inset-x-3.5 top-1/2 h-3 -translate-y-1/2 animate-pulse rounded-full bg-foreground/10" />
+            </span>
+          ) : (
+            <PrefetchLink href={l.href} aria-current={isActive(path, l.href) ? "page" : undefined} className={link}>
+              {l.label}
+              {!!l.badge && <CountBadge n={l.badge} label="new applications to review" className="absolute -top-1.5 -right-1.5" />}
+            </PrefetchLink>
+          )}
         </li>
       ))}
     </ul>

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { BadgeCheck, CalendarClock, GraduationCap, Mail, Phone, ShieldX } from "lucide-react";
+import { BadgeCheck, GraduationCap, Mail, Phone, ShieldX } from "lucide-react";
 import { PersonAvatar } from "@/components/person-avatar";
 import { formatMonthYear } from "@/lib/event-format";
 import { cn } from "@/lib/utils";
@@ -9,8 +9,13 @@ export const metadata: Metadata = {
   title: "Verify ID card",
   robots: { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false } },
 };
-// Per request (rate-limited lookup by visitor); never cached.
-export const dynamic = "force-dynamic";
+// Static per code: rendered on first scan, then cached (ISR) for 5 minutes; membership, profile and
+// committee changes purge it (revalidatePublic "verify" / "committee"). Codes are never prebuilt.
+export const revalidate = 300;
+export const dynamicParams = true;
+export async function generateStaticParams() {
+  return [];
+}
 
 const STATUS = {
   active: { label: "Active", cls: "border-brand-green/50 bg-brand-green/15 text-brand-green-ink" },
@@ -27,37 +32,26 @@ export default async function VerifyPage({ params }: { params: Promise<{ code: s
 
   return (
     <main className="mx-auto w-full max-w-xl px-4 py-10 md:py-14">
-      {res.result === "limited" ? (
-        <section role="status" data-testid="verify-banner" data-valid="limited" className="glass rounded-2xl p-8 text-center">
-          <CalendarClock className="mx-auto size-10 text-muted-foreground" aria-hidden />
-          <h1 className="mt-3 text-2xl font-bold">Too many checks</h1>
-          <p className="mt-2 text-muted-foreground">Please wait a few minutes, then scan the card again.</p>
-        </section>
-      ) : (
-        <>
-          <section
-            role="status"
-            data-testid="verify-banner"
-            data-valid={valid ? "yes" : "no"}
-            className={cn(
-              "flex items-center gap-4 rounded-2xl border-2 px-5 py-4",
-              valid ? "border-brand-green/60 bg-brand-green/15 text-brand-green-ink" : "border-destructive/60 bg-destructive/10 text-destructive",
-            )}
-          >
-            {valid ? <BadgeCheck className="size-10 shrink-0" aria-hidden /> : <ShieldX className="size-10 shrink-0" aria-hidden />}
-            <div>
-              <h1 className="font-heading text-2xl font-bold md:text-3xl">{valid ? "Verified member" : "Not valid"}</h1>
-              <p className="text-sm text-foreground/80">
-                {valid
-                  ? m!.status === "alumni" ? "A former member (alumni) of the Data Science Club, DIU." : "A current member of the Data Science Club, DIU."
-                  : m ? "This membership is suspended, so the card is not valid right now." : "This card isn't valid: the code is unknown or has been replaced."}
-              </p>
-            </div>
-          </section>
-          {m && <CardView m={m} />}
-        </>
-      )}
-      <p className="mt-8 text-center text-xs text-muted-foreground">Checked {new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Dhaka" }).format(new Date())} (Dhaka time)</p>
+      <section
+        role="status"
+        data-testid="verify-banner"
+        data-valid={valid ? "yes" : "no"}
+        className={cn(
+          "flex items-center gap-4 rounded-2xl border-2 px-5 py-4",
+          valid ? "border-brand-green/60 bg-brand-green/15 text-brand-green-ink" : "border-destructive/60 bg-destructive/10 text-destructive",
+        )}
+      >
+        {valid ? <BadgeCheck className="size-10 shrink-0" aria-hidden /> : <ShieldX className="size-10 shrink-0" aria-hidden />}
+        <div>
+          <h1 className="font-heading text-2xl font-bold md:text-3xl">{valid ? "Verified member" : "Not valid"}</h1>
+          <p className="text-sm text-foreground/80">
+            {valid
+              ? m!.status === "alumni" ? "A former member (alumni) of the Data Science Club, DIU." : "A current member of the Data Science Club, DIU."
+              : m ? "This membership is suspended, so the card is not valid right now." : "This card isn't valid: the code is unknown or has been replaced."}
+          </p>
+        </div>
+      </section>
+      {m && <CardView m={m} />}
     </main>
   );
 }

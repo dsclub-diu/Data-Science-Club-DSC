@@ -26,7 +26,7 @@ export function SiteLogo({ className }: { className?: string }) {
         alt="Data Science Club DIU"
         width={IMG.w}
         height={IMG.h}
-        priority
+        loading="eager"
         // Whole canvas incl. margins: ≈124 px wide on desktop (40 px art height), ≈111 px on phones.
         sizes="(min-width: 768px) 124px, 111px"
         className="absolute h-auto max-w-none select-none"

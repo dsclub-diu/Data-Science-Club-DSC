@@ -14,8 +14,8 @@ const PILLARS = [
   { icon: Users, title: "Community", body: "Study groups, mentors and peers who love data." },
 ];
 
-// Static, refreshed at most every 60 s; edits call revalidatePublic() (src/lib/public-cache.ts).
-export const revalidate = 60;
+// Static, refreshed at most every 5 min; edits call revalidatePublic() (src/lib/public-cache.ts).
+export const revalidate = 300;
 
 export default async function HomePage() {
   const home = await getHomeData();

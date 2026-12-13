@@ -102,7 +102,7 @@ export function createHeroEngine(o: HeroEngineOptions): HeroEngine {
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-  renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 1.75));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); // capped for every device
   renderer.setSize(vw(), vh(), false);
   renderer.setClearColor(0x07080c, 1);
 

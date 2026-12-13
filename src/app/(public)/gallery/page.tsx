@@ -8,8 +8,8 @@ export const metadata = {
   description: "Photos from Data Science Club, DIU workshops, hackathons and meetups.",
 };
 
-// Static, refreshed at most every 60 s; edits call revalidatePublic() (src/lib/public-cache.ts).
-export const revalidate = 60;
+// Static, refreshed at most every 5 min; edits call revalidatePublic() (src/lib/public-cache.ts).
+export const revalidate = 300;
 
 export default async function GalleryPage() {
   const res = await getGalleryOverview();
@@ -41,7 +41,7 @@ export default async function GalleryPage() {
           <section aria-labelledby="blocks-h">
             <h2 id="blocks-h" className="mb-4 text-2xl font-semibold">{res.featured.length ? "All photos" : <span className="sr-only">All photos</span>}</h2>
             <ul className="grid gap-6 md:grid-cols-2">
-              {res.blocks.map((b, i) => <BlockCard key={`${b.kind}:${b.slug}`} block={b} priority={i < 2} />)}
+              {res.blocks.map((b, i) => <BlockCard key={`${b.kind}:${b.slug}`} block={b} priority={i === 0 && res.featured.length === 0} />)}
             </ul>
           </section>
         </div>

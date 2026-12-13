@@ -6,18 +6,20 @@ import { ArrowLeft, CalendarDays, ExternalLink, Globe, Images, MapPin, Video } f
 import { EventStatusBadge } from "@/components/event-card";
 import { Button } from "@/components/ui/button";
 import { eventTiming, formatEventRange } from "@/lib/event-format";
-import { getEventBySlug } from "@/lib/events";
+import { getEventBySlug, getEvents } from "@/lib/events";
 import { canOptimizeImage } from "@/lib/image-src";
 import { getEventPhotos } from "@/lib/gallery";
 import { PhotoGallery } from "@/components/gallery/photo-gallery";
 
 type Props = { params: Promise<{ slug: string }> };
 
-// Rendered on first visit, then cached (ISR); edits call revalidatePublic() (src/lib/public-cache.ts).
-export const revalidate = 60;
+// Prebuilt for every public event at build time, new ones rendered on first visit, then cached (ISR);
+// edits call revalidatePublic() (src/lib/public-cache.ts).
+export const revalidate = 300;
 export const dynamicParams = true;
 export async function generateStaticParams() {
-  return [];
+  const res = await getEvents(); // never throws; { ok: false } without a database (e.g. CI's dummy env)
+  return res.ok ? [...res.upcoming, ...res.past].map((e) => ({ slug: e.slug })) : [];
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {

@@ -27,7 +27,7 @@ export async function approveAction(memberId: string, trxid: string): Promise<Ac
   const { data: code, error } = await supabase.rpc("verify_and_approve_member", { p_member: memberId, p_trxid: trxid });
   if (error) return { ok: false, message: friendlyDbError(error) };
   revalidatePath("/dashboard/approvals");
-  revalidatePublic("home");
+  revalidatePublic("home", "verify");
   // ID card + welcome email, sent now with the server's secret key (the approver needs no mail
   // permission). Approval already succeeded; failures are logged and retried or resendable.
   try {
@@ -53,7 +53,7 @@ export async function rejectAction(memberId: string, reason: string): Promise<Ac
   await onMemberRejected(memberId, r).catch((e: unknown) => console.error("[approvals] rejection email failed:", e instanceof Error ? e.message : e));
   await sendQueuedNowInDev();
   revalidatePath("/dashboard/approvals");
-  revalidatePublic("home");
+  revalidatePublic("home", "verify");
   return { ok: true, message: "Application rejected. The applicant will be emailed the reason." };
 }
 

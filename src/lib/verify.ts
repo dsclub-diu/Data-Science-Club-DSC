@@ -1,6 +1,5 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { headers } from "next/headers";
 import { currentPositions, positionLabels } from "@/lib/card-positions";
 import { createAdminClient } from "@/lib/supabase/server";
 
@@ -19,24 +18,23 @@ export type VerifiedMember = {
   positions: string[];
 };
 
-export type VerifyResult = { result: "ok"; member: VerifiedMember } | { result: "invalid" } | { result: "limited" };
-
-/** Rate-limit key: salted hash of the visitor's IP (the raw IP is never stored). */
-async function clientKey(): Promise<string> {
-  const h = await headers();
-  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "unknown";
-  return createHash("sha256").update(`verify:${process.env.SUPABASE_SECRET_KEY ?? ""}:${ip}`).digest("hex").slice(0, 40);
-}
+export type VerifyResult = { result: "ok"; member: VerifiedMember } | { result: "invalid" };
 
 /**
- * Public ID card check (/verify/<code>): rate-limited per visitor (30 lookups per
- * 10 minutes) by public_verify_member(), which only the server can call.
+ * Public ID card check (/verify/<code>). The page is static (ISR, cached per code
+ * for 5 minutes and purged by revalidatePublic("verify" | "committee")), so this
+ * runs once per code per cache period, not once per scan. It reads no cookies or
+ * headers, so the lookup is keyed by the code: public_verify_member() allows 30
+ * renders of one code per 10 minutes. A rate-limited render throws, so it is never
+ * cached (the last good page keeps being served).
  */
 export async function verifyCode(code: string): Promise<VerifyResult> {
-  const { data, error } = await createAdminClient().rpc("public_verify_member", { p_code: code, p_client: await clientKey() });
+  const key = `code:${createHash("sha256").update(code.toUpperCase()).digest("hex").slice(0, 40)}`;
+  const { data, error } = await createAdminClient().rpc("public_verify_member", { p_code: code, p_client: key });
   if (error) throw new Error(`[verify] lookup failed: ${error.message}`);
   const res = data as { result: "ok" | "invalid" | "limited"; member?: Omit<VerifiedMember, "positions"> & { id: string } };
-  if (res.result !== "ok" || !res.member) return { result: res.result === "limited" ? "limited" : "invalid" };
+  if (res.result === "limited") throw new Error("[verify] rate limited");
+  if (res.result !== "ok" || !res.member) return { result: "invalid" };
   const { id, ...m } = res.member;
   // Same positions as the ID card (current terms, Dhaka date).
   const positions = m.status === "suspended" ? [] : positionLabels(await currentPositions(id), m.status);

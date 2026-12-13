@@ -23,8 +23,8 @@ export function Watermark() {
           downloads the one for their theme (~330 kB instead of ~670 kB on every page). */}
       <div className="wm-art">
         {/* lazy: the hidden theme variant (display:none) is then never downloaded. */}
-        <Image src="/brand/in-data-we-trust.png" alt="" width={1128} height={484} unoptimized loading="lazy" className="block h-auto w-full dark:hidden" />
-        <Image src="/brand/in-data-we-trust-dark.png" alt="" width={1128} height={484} unoptimized loading="lazy" className="hidden h-auto w-full dark:block" />
+        <Image src="/brand/in-data-we-trust-1024.webp" alt="" width={1024} height={439} unoptimized loading="lazy" className="block h-auto w-full dark:hidden" />
+        <Image src="/brand/in-data-we-trust-dark-1024.webp" alt="" width={1024} height={439} unoptimized loading="lazy" className="hidden h-auto w-full dark:block" />
       </div>
     </div>
   );
