@@ -24,7 +24,7 @@ const GRID_SIZES = "(min-width: 1024px) 280px, (min-width: 640px) 33vw, 50vw";
 /**
  * layout "masonry" (default): natural aspect ratios in columns.
  * layout "featured": square grid, the first photo twice the size.
- * layout "marquee": endless sideways rows (home page); a static swipeable row with reduced motion.
+ * layout "marquee": one endless sideways row (home page); a static swipeable row with reduced motion.
  */
 export function PhotoGallery({ photos, albumTitle, layout = "masonry" }: { photos: GalleryPhoto[]; albumTitle: string; layout?: "masonry" | "featured" | "marquee" }) {
   const [open, setOpen] = useState<number | null>(null);
@@ -242,20 +242,21 @@ function NavButton({ side, onClick, label }: { side: "left" | "right"; onClick: 
 const MARQUEE_SIZES = "(min-width: 640px) 560px, 360px";
 
 /**
- * Endless marquee: each row's items are repeated until the row is long enough,
- * then the whole set is rendered twice and the track slides by -50% (exactly one
- * set, because each item carries its own right padding instead of a flex gap),
- * so the loop never jumps. 8+ photos make two rows moving in opposite directions.
- * Paused on hover, keyboard focus and touch. With prefers-reduced-motion the
- * animated rows are hidden and one plain horizontally scrollable row shows instead.
+ * Endless marquee, one row: the photos are repeated until the set is long
+ * enough, then the whole set is rendered twice and the track slides by -50%
+ * (exactly one set, because each item carries its own right padding instead of
+ * a flex gap), so the loop never jumps. Paused on hover, keyboard focus and
+ * touch. With prefers-reduced-motion the animated row is hidden and a plain
+ * horizontally scrollable row shows instead.
  */
 function Marquee({ photos, onOpen }: { photos: GalleryPhoto[]; onOpen: (i: number) => void }) {
   const [paused, setPaused] = useState(false);
   const resume = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(resume.current), []);
   const indexed = photos.map((p, i) => ({ p, i }));
-  const rows = photos.length >= 8 ? [indexed.filter((x) => x.i % 2 === 0), indexed.filter((x) => x.i % 2 === 1)] : [indexed];
   const n = photos.length;
+  // At least 6 items per set so one set is wider than any screen.
+  const set = Array.from({ length: Math.ceil(6 / n) }, () => indexed).flat();
 
   return (
     <div
@@ -263,32 +264,20 @@ function Marquee({ photos, onOpen }: { photos: GalleryPhoto[]; onOpen: (i: numbe
       onTouchStart={() => { clearTimeout(resume.current); setPaused(true); }}
       onTouchEnd={() => { clearTimeout(resume.current); resume.current = setTimeout(() => setPaused(false), 2500); }}
     >
-      <div className="marquee space-y-3 motion-reduce:hidden" data-paused={paused || undefined}>
-        {rows.map((row, r) => {
-          // At least 6 items per set so one set is wider than any screen.
-          const set = Array.from({ length: Math.ceil(6 / row.length) }, () => row).flat();
-          return (
-            <div key={r} className="overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_4%,black_96%,transparent)]">
-              <ul
-                className="marquee-track flex w-max"
-                data-reverse={r % 2 === 1 || undefined}
-                style={{ "--marquee-duration": `${set.length * 7}s` } as React.CSSProperties}
-              >
-                {[0, 1].map((copy) =>
-                  set.map(({ p, i }, k) => {
-                    // Only the first occurrence of each photo is reachable; the rest are visual copies.
-                    const extra = copy === 1 || k >= row.length;
-                    return (
-                      <li key={`${copy}-${k}`} className="shrink-0 pr-3" aria-hidden={extra || undefined} data-marquee-item={extra ? "copy" : "main"}>
-                        <MarqueePhoto p={p} label={`Open photo ${i + 1} of ${n}: ${p.alt}`} onClick={() => onOpen(i)} tabIndex={extra ? -1 : undefined} />
-                      </li>
-                    );
-                  }),
-                )}
-              </ul>
-            </div>
-          );
-        })}
+      <div className="marquee overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_4%,black_96%,transparent)] motion-reduce:hidden" data-paused={paused || undefined}>
+        <ul className="marquee-track flex w-max" style={{ "--marquee-duration": `${set.length * 7}s` } as React.CSSProperties}>
+          {[0, 1].map((copy) =>
+            set.map(({ p, i }, k) => {
+              // Only the first occurrence of each photo is reachable; the rest are visual copies.
+              const extra = copy === 1 || k >= n;
+              return (
+                <li key={`${copy}-${k}`} className="shrink-0 pr-3" aria-hidden={extra || undefined} data-marquee-item={extra ? "copy" : "main"}>
+                  <MarqueePhoto p={p} label={`Open photo ${i + 1} of ${n}: ${p.alt}`} onClick={() => onOpen(i)} tabIndex={extra ? -1 : undefined} />
+                </li>
+              );
+            }),
+          )}
+        </ul>
       </div>
       <ul data-testid="marquee-static" className="hidden snap-x gap-3 overflow-x-auto px-4 pb-2 [scrollbar-width:thin] motion-reduce:flex">
         {indexed.map(({ p, i }) => (

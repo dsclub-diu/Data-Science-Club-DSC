@@ -235,7 +235,6 @@ html:has([data-hero-loader]) [data-navbar] {
   to { transform: translate3d(-50%, 0, 0); }
 }
 .marquee-track { animation: marquee var(--marquee-duration, 60s) linear infinite; will-change: transform; }
-.marquee-track[data-reverse] { animation-direction: reverse; }
 .marquee:hover .marquee-track,
 .marquee:focus-within .marquee-track,
 .marquee[data-paused] .marquee-track { animation-play-state: paused; }
