@@ -30,9 +30,10 @@ export type DirectoryRow = {
 /** Role badges: "EC · <position>" (current committee), "Past EC", or "Member"; plus "Super admin". */
 export function RoleBadges({ r }: { r: Pick<DirectoryRow, "position_name" | "past_ec" | "is_super_admin"> }) {
   return (
-    <div className="flex flex-wrap gap-1">
+    <div className="flex min-w-0 flex-wrap justify-end gap-1 @4xl:justify-start">
       {r.position_name ? (
-        <Badge className="rounded-full border-transparent bg-brand-blue text-white dark:bg-brand-blue/90" data-role="ec">EC · {r.position_name}</Badge>
+        // Long position names wrap onto more lines instead of widening the table.
+        <Badge title={r.position_name} className="h-auto max-w-full shrink justify-start rounded-xl border-transparent bg-brand-blue text-left break-words whitespace-normal text-white dark:bg-brand-blue/90" data-role="ec">EC · {r.position_name}</Badge>
       ) : r.past_ec ? (
         <Badge variant="outline" className="rounded-full border-brand-blue/40 text-brand-blue" data-role="past-ec">Past EC</Badge>
       ) : (
@@ -82,9 +83,13 @@ export function MemberTable({ rows, canEdit, canExport, roleSort }: {
   const sel = [...selected];
 
   return (
-    <section className="glass overflow-hidden rounded-2xl">
+    // Sized by the space it has (@container), not the window: a table from 56rem, stacked cards below. Never scrolls sideways.
+    <section className="glass @container overflow-hidden rounded-2xl">
       {(canEdit || canExport) && (
         <div className={cn("flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-3 text-sm", !sel.length && "text-muted-foreground")} aria-live="polite">
+          <label className="flex items-center gap-2 @4xl:hidden">
+            <Checkbox aria-label="Select everyone on this page" checked={allOn} onCheckedChange={(v) => setSelected(v ? new Set(rows.map((r) => r.id)) : new Set())} /> All
+          </label>
           <span className="mr-2">{sel.length ? `${sel.length} selected` : "Select members for bulk actions"}</span>
           {sel.length > 0 && canEdit && (
             <>
@@ -97,15 +102,15 @@ export function MemberTable({ rows, canEdit, canExport, roleSort }: {
           )}
         </div>
       )}
-      <div className="relative overflow-x-auto">
-        <table className="w-full min-w-[760px] text-sm">
-          <thead className="text-left text-xs text-muted-foreground">
+      <div>
+        <table className="block w-full text-sm @4xl:table @4xl:table-fixed">
+          <thead className="hidden text-left text-xs text-muted-foreground @4xl:table-header-group">
             <tr className="border-b border-border/60">
               {(canEdit || canExport) && (
-                <th className="w-10 px-4 py-3"><Checkbox aria-label="Select all on this page" checked={allOn} onCheckedChange={(v) => setSelected(v ? new Set(rows.map((r) => r.id)) : new Set())} /></th>
+                <th className="w-11 py-3 pr-2 pl-4"><Checkbox aria-label="Select all on this page" checked={allOn} onCheckedChange={(v) => setSelected(v ? new Set(rows.map((r) => r.id)) : new Set())} /></th>
               )}
-              <th className="px-3 py-3 font-medium">Member</th>
-              <th className="px-3 py-3 font-medium" aria-sort={roleSort?.active ? "ascending" : undefined}>
+              <th className="w-[23%] px-2 py-3 font-medium">Member</th>
+              <th className="px-2 py-3 font-medium" aria-sort={roleSort?.active ? "ascending" : undefined}>
                 {roleSort ? (
                   <a href={roleSort.href} className={cn("inline-flex items-center gap-1 hover:text-brand-blue", roleSort.active && "font-semibold text-foreground")}
                     title={roleSort.active ? "Sorted by role; click for newest first" : "Sort by role"}>
@@ -113,42 +118,51 @@ export function MemberTable({ rows, canEdit, canExport, roleSort }: {
                   </a>
                 ) : "Role"}
               </th>
-              <th className="px-3 py-3 font-medium">Code / ID</th>
-              <th className="px-3 py-3 font-medium">Dept · batch</th>
-              <th className="px-3 py-3 font-medium">Status</th>
-              <th className="px-3 py-3 font-medium">Graduates</th>
-              {canEdit && <th className="w-12 px-3 py-3"><span className="sr-only">Actions</span></th>}
+              <th className="w-32 px-2 py-3 font-medium">Code / ID</th>
+              <th className="w-28 px-2 py-3 font-medium">Dept · batch</th>
+              <th className="w-28 px-2 py-3 font-medium">Status</th>
+              <th className="w-28 px-2 py-3 font-medium">Graduates</th>
+              {canEdit && <th className="w-13 px-2 py-3"><span className="sr-only">Actions</span></th>}
             </tr>
           </thead>
-          <tbody>
+          <tbody className="block @4xl:table-row-group">
             {rows.map((r) => (
               <tr key={r.id} data-committee={r.position_name ? "" : undefined} data-member-row={r.id} onClick={(e) => onRowClick(e, r)}
-                className={cn("cursor-pointer border-b border-border/40 last:border-0 hover:bg-accent/40",
-                  r.position_name && "bg-brand-blue/[0.04] [&>td:first-child]:shadow-[inset_3px_0_0_var(--color-brand-blue)]")}>
+                className={cn("grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 gap-y-2 border-b border-border/40 p-4 last:border-0 hover:bg-accent/40 @4xl:table-row",
+                  r.position_name && "bg-brand-blue/[0.04] shadow-[inset_3px_0_0_var(--color-brand-blue)] @4xl:shadow-none @4xl:[&>td:first-child]:shadow-[inset_3px_0_0_var(--color-brand-blue)]")}>
                 {(canEdit || canExport) && (
-                  <td className="px-4 py-3" data-no-row-open><Checkbox aria-label={`Select ${r.full_name ?? r.email}`} checked={selected.has(r.id)} onCheckedChange={(v) => toggle(r.id, !!v)} /></td>
+                  <td className="self-center @4xl:py-3 @4xl:pr-2 @4xl:pl-4" data-no-row-open><Checkbox aria-label={`Select ${r.full_name ?? r.email}`} checked={selected.has(r.id)} onCheckedChange={(v) => toggle(r.id, !!v)} /></td>
                 )}
-                <td className="px-3 py-3">
-                  <div className="flex items-center gap-3">
+                <td className="col-start-2 row-start-1 min-w-0 @4xl:px-2 @4xl:py-3">
+                  <div className="flex min-w-0 items-center gap-3">
                     <PersonAvatar name={r.full_name} src={r.photo_url} className="size-9" />
                     <div className="min-w-0">
-                      <button type="button" onClick={() => setViewing(r)} className="block max-w-full truncate text-left font-medium hover:text-brand-blue hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                      <button type="button" onClick={() => setViewing(r)} title={r.full_name ?? undefined} className="line-clamp-2 max-w-full text-left font-medium break-words hover:text-brand-blue hover:underline focus-visible:outline-2 focus-visible:outline-ring"
                         aria-label={`View ID card of ${r.full_name ?? r.email}`}>{r.full_name ?? "—"}</button>
-                      <p className="truncate text-xs text-muted-foreground">{r.email}</p>
+                      <p className="truncate text-xs text-muted-foreground" title={r.email ?? undefined}>{r.email}</p>
                     </div>
                   </div>
                 </td>
-                <td className="px-3 py-3"><RoleBadges r={r} /></td>
-                <td className="px-3 py-3"><span className="font-mono">{r.member_code ?? "—"}</span><br /><span className="text-xs text-muted-foreground">{r.student_id}</span></td>
-                <td className="px-3 py-3">{r.department} · {r.batch}</td>
-                <td className="px-3 py-3">
-                  <Badge variant="outline" className={cn("capitalize", STATUS_CLS[r.status])}>{r.status}</Badge>
-                  {r.status === "suspended" && r.suspension_reason && <p className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={r.suspension_reason}>{r.suspension_reason}</p>}
-                  {r.status === "rejected" && r.rejection_reason && <p className="mt-1 max-w-48 truncate text-xs text-muted-foreground" title={r.rejection_reason}>{r.rejection_reason}</p>}
+                <td className="col-span-3 flex items-start justify-between gap-4 @4xl:table-cell @4xl:px-2 @4xl:py-3"><span className="text-xs text-muted-foreground @4xl:hidden">Role</span><RoleBadges r={r} /></td>
+                <td className="col-span-3 flex items-start justify-between gap-4 @4xl:table-cell @4xl:px-2 @4xl:py-3">
+                  <span className="text-xs text-muted-foreground @4xl:hidden">Code / ID</span>
+                  <div className="text-right @4xl:text-left"><span className="block font-mono text-[0.8rem] whitespace-nowrap">{r.member_code ?? "—"}</span><span className="block truncate text-xs text-muted-foreground" title={r.student_id}>{r.student_id}</span></div>
                 </td>
-                <td className="px-3 py-3 whitespace-nowrap">{formatMonthYear(r.expected_graduation)}</td>
+                <td className="col-span-3 flex items-start justify-between gap-4 @4xl:table-cell @4xl:px-2 @4xl:py-3">
+                  <span className="text-xs text-muted-foreground @4xl:hidden">Dept · batch</span>
+                  <span className="block min-w-0 truncate whitespace-nowrap" title={`${r.department} · ${r.batch}`}>{r.department} · {r.batch}</span>
+                </td>
+                <td className="col-span-3 flex items-start justify-between gap-4 @4xl:table-cell @4xl:px-2 @4xl:py-3">
+                  <span className="text-xs text-muted-foreground @4xl:hidden">Status</span>
+                  <div className="min-w-0 text-right @4xl:text-left">
+                  <Badge variant="outline" className={cn("capitalize", STATUS_CLS[r.status])}>{r.status}</Badge>
+                  {r.status === "suspended" && r.suspension_reason && <p className="mt-1 max-w-full truncate text-xs text-muted-foreground" title={r.suspension_reason}>{r.suspension_reason}</p>}
+                  {r.status === "rejected" && r.rejection_reason && <p className="mt-1 max-w-full truncate text-xs text-muted-foreground" title={r.rejection_reason}>{r.rejection_reason}</p>}
+                  </div>
+                </td>
+                <td className="col-span-3 flex items-start justify-between gap-4 @4xl:table-cell @4xl:px-2 @4xl:py-3"><span className="text-xs text-muted-foreground @4xl:hidden">Graduates</span><span>{formatMonthYear(r.expected_graduation)}</span></td>
                 {canEdit && (
-                  <td className="px-3 py-3" data-no-row-open>
+                  <td className="col-start-3 row-start-1 self-center @4xl:px-2 @4xl:py-3" data-no-row-open>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" aria-label={`Actions for ${r.full_name ?? r.email}`} disabled={pending}><MoreHorizontal aria-hidden /></Button></DropdownMenuTrigger>
                       <DropdownMenuContent align="end">

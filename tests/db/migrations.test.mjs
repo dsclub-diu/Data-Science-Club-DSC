@@ -1193,6 +1193,63 @@ await throws("member can't upload a card", () => as(mk.m1, () => q(`insert into 
   ok("031: no email queued", (await q(`select count(*)::int n from email_queue`))[0].n === mailBefore);
 }
 
+// --- 032: dismiss the committee + thank-you email
+{
+  const boss = (await q(`select id from profiles where is_super_admin limit 1`))[0].id;
+  const u = {};
+  for (const n of ["p32", "q32"]) u[n] = (await q(`insert into auth.users (email, raw_user_meta_data) values ($1,$2) returning id`, [`${n}@x.test`, { full_name: n }]))[0].id;
+  // Start from a known current committee: two accounts and one name-only person.
+  await q(`update committee_terms set end_date = current_date - 1, start_date = least(start_date, current_date - 1) where end_date is null or end_date >= current_date`);
+  const add = (col, id, p) => q(`insert into committee_terms (${col}, position_id, term_label, start_date) values ($1,$2,'T32',current_date) returning id`, [id, pos[p]]).then((r) => r[0].id);
+  const person = (await q(`insert into committee_people (full_name) values ('No Account 32') returning id`))[0].id;
+  const t1 = await add("member_id", u.p32, "President"), t2 = await add("member_id", u.q32, "HR Secretary"), t3 = await add("committee_person_id", person, "Sports Secretary");
+  const photo = `https://x.supabase.co/storage/v1/object/public/avatars/past-committees/f/${t1}.jpg`;
+  const dismiss = (uid, name, ids, keep, photos = {}) => as(uid, () => q(`select dismiss_committee($1,'2026-01-01','2026-12-31',$2::uuid[],$3::uuid[],$4::jsonb) id`, [name, ids, keep, JSON.stringify(photos)])).then((r) => r[0].id);
+  const mail = async () => (await q(`select count(*)::int n from email_queue`))[0].n;
+  const before = await mail();
+
+  ok("032: President has committee.manage before", await has(u.p32, "committee.manage"));
+  await throws("032: only super admins dismiss", () => dismiss(u.p32, "C32", [t1, t2, t3], []), /super admin/i);
+  await throws("032: a list that isn't the whole committee is refused", () => dismiss(boss, "C32", [t1, t2], []), /changed while/);
+  ok("032: a refused dismissal changes nothing", (await q(`select 1 from committee_terms where dismissal_id is not null`)).length === 0);
+  const cid = await dismiss(boss, "C32", [t1, t2], [t3], { [t1]: photo });
+  ok("032: permissions end at once", !(await has(u.p32, "committee.manage")));
+  ok("032: the kept person is the current committee", (await q(`select full_name from current_committee()`)).map((r) => r.full_name).join() === "No Account 32");
+  await q(`update profiles set full_name='Renamed' where id=$1`, [u.p32]);
+  const snap = await as(null, () => q(`select * from committee_by_term('C32')`));
+  ok("032: the snapshot keeps name, photo and position", snap.length === 2 && snap[0].full_name === "p32" && snap[0].avatar_url === photo && snap[0].position_name === "President" && snap[0].email === null);
+  ok("032: listed once under past committees", (await as(null, () => q(`select term_label, people from past_committee_terms()`))).filter((r) => r.term_label === "C32" && r.people === 2).length === 1);
+  ok("032: no email queued, draft created", (await mail()) === before && (await q(`select html from thank_you_emails where committee_id=$1`, [cid]))[0].html === null);
+  await throws("032: dismissed terms can't be reopened directly", () => as(boss, () => q(`update committee_terms set end_date=null where id=$1`, [t1])), /dismissed committee/);
+  ok("032: others can't read the private snapshot", (await as(u.q32, () => q(`select 1 from past_committee_members`))).length === 0);
+
+  // Thank-you email
+  const save = () => q(`select save_thank_you($1,$2,'Hi','<p>x</p>','x','a.html') v`, [boss, cid]).then((r) => r[0].v);
+  const items = JSON.stringify([{ person_key: u.p32, email: "p32@x.test", subject: "Hi", html: "<p>x</p>", body_text: "x" }]);
+  const queue = (v) => q(`select queue_thank_you($1,$2,$3,$4::jsonb) n`, [boss, cid, v, items]).then((r) => r[0].n);
+  await throws("032: thank-you functions need a super admin", () => q(`select save_thank_you($1,$2,'Hi')`, [u.p32, cid]), /super admin/i);
+  const v = await save();
+  await throws("032: a preview is required", () => queue(v), /preview/i);
+  await q(`select mark_thank_you_previewed($1,$2,$3)`, [boss, cid, v]);
+  ok("032: queued once, a second click adds nothing", (await queue(v)) === 1 && (await queue(v)) === 0 && (await mail()) === before + 1);
+  await throws("032: locked once sending starts", save, /Sending has started/);
+  const qid = (await q(`select queue_id from thank_you_recipients where committee_id=$1`, [cid]))[0].queue_id;
+  await q(`update email_queue set status='sending', attempts=1, locked_at=now() where id=$1`, [qid]);
+  const begin = () => q(`select begin_email($1) x`, [qid]).then((r) => r[0].x);
+  ok("032: only one run can start a message", (await begin()) === true && (await begin()) === false);
+  await q(`update email_queue set locked_at=now() - interval '20 minutes' where id=$1`, [qid]);
+  await q(`select claim_email_batch(0)`);
+  const stuck = (await q(`select status, outcome_unknown from email_queue where id=$1`, [qid]))[0];
+  ok("032: a run that died while sending is never sent again", stuck.status === "failed" && stuck.outcome_unknown && (await q(`select retry_thank_you($1,$2) n`, [boss, cid]))[0].n === 0);
+
+  // Restore
+  await as(boss, () => q(`select restore_committee($1)`, [cid]));
+  ok("032: restoring gives the position back", (await has(u.p32, "committee.manage")) && (await q(`select end_date from committee_terms where id=$1`, [t1]))[0].end_date === null);
+  const cid2 = await dismiss(boss, "C32", [t1, t2, t3], []);
+  await q(`insert into committee_terms (member_id, position_id, term_label, start_date, created_at) values ($1,$2,'T33',current_date, now() + interval '1 second')`, [u.q32, pos["HR Secretary"]]);
+  await throws("032: no restoring after a new committee", () => as(boss, () => q(`select restore_committee($1)`, [cid2])), /new committee/);
+}
+
 // --- Inactive position grants nothing
 await q(`update positions set active=false where name='Treasurer'`);
 ok("inactive position grants nothing", !(await has(d, "members.export")));

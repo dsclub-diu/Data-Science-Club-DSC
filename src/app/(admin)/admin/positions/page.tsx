@@ -31,7 +31,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
   for (const g of grants ?? []) (grantMap[g.position_id] ??= []).push(g.permission_key);
 
   return (
-    <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8">
+    <main className="mx-auto w-full space-y-6 px-4 py-8">
       <header className="glass rounded-2xl p-6">
         <h1 className="text-3xl font-bold">Positions</h1>
         <p className="mt-1 text-muted-foreground">

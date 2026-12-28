@@ -11,7 +11,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   return (
     <>
       <SessionHydrator value={view} />
-      <DashboardShell access={access}>{children}</DashboardShell>
+      <DashboardShell access={access} wide>{children}</DashboardShell>
     </>
   );
 }

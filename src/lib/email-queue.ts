@@ -6,7 +6,7 @@ export type QueuedAttachment = { filename: string; contentType: string; bucket: 
 
 export type EnqueueInput = EmailContent & {
   to: string;
-  kind: "welcome" | "rejection" | "card_reissued" | "digest" | "announcement" | "bulk" | "test" | "other";
+  kind: "welcome" | "rejection" | "card_reissued" | "digest" | "announcement" | "bulk" | "thank_you" | "test" | "other";
   /** Higher sends first: 10 transactional, 5 digest, 0 bulk. */
   priority?: number;
   attachments?: QueuedAttachment[];

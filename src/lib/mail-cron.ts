@@ -1,11 +1,11 @@
 import "server-only";
 import { dailyLimit, queueRow, type EnqueueInput, type QueuedAttachment } from "@/lib/email-queue";
-import { describeSmtpError } from "@/lib/mail-health";
+import { describeSmtpError, smtpOutcomeUnknown } from "@/lib/mail-health";
 import { sendMail, type MailAttachment } from "@/lib/mailer";
 import { createAdminClient } from "@/lib/supabase/server";
 
 const BATCH = 50;
-type Row = { id: number; priority: number; send_after: string; to_address: string; subject: string; html: string; text: string | null; attachments: QueuedAttachment[] };
+type Row = { id: number; kind: string; priority: number; send_after: string; to_address: string; subject: string; html: string; text: string | null; attachments: QueuedAttachment[] };
 
 export type DrainResult = { claimed: number; sent: number; failed: number };
 
@@ -23,14 +23,26 @@ export async function drainQueue(): Promise<DrainResult> {
   let sent = 0, failed = 0;
   for (const m of rows) {
     let err: string | null = null;
+    // Thank-you emails must never arrive twice (032): mark the row just before SMTP, and don't
+    // retry when the connection failed after sending began (Gmail may have taken the message).
+    const once = m.kind === "thank_you";
+    if (once) {
+      const { data: mine, error: beginErr } = await admin.rpc("begin_email", { p_id: m.id });
+      if (beginErr || !mine) { console.error(`[mail-cron] #${m.id} not started:`, beginErr?.message ?? "another run has it"); continue; }
+    }
     try {
       const attachments = await loadAttachments(admin, m.attachments ?? []);
-      await sendMail({ to: m.to_address, subject: m.subject, html: m.html, text: m.text ?? undefined, attachments });
+      await sendMail({ to: m.to_address, subject: m.subject, html: m.html, text: m.text ?? undefined, attachments, once });
       sent++;
     } catch (e) {
       err = describeSmtpError(e); // code + server reply + hint, shown on /admin/settings
       failed++;
       console.error(`[mail-cron] #${m.id} failed:`, err);
+      if (once && smtpOutcomeUnknown(e)) {
+        const { error: unkErr } = await admin.rpc("finish_email_unknown", { p_id: m.id, p_error: err });
+        if (unkErr) console.error(`[mail-cron] #${m.id} finish failed:`, unkErr.message);
+        continue;
+      }
     }
     const { error: finErr } = await admin.rpc("finish_email", { p_id: m.id, p_error: err });
     if (finErr) console.error(`[mail-cron] #${m.id} finish failed:`, finErr.message);

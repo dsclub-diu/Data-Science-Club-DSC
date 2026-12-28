@@ -38,7 +38,7 @@ ok("committee no overflow at 375", !(await p.evaluate(() => document.documentEle
 await shot(p, "s6-committee-375-light");
 await sql(`delete from committee_terms where term_label='2026-27'`);
 p = await page(null); await go(p, "/committee");
-ok("empty current committee message", (await text(p)).includes("hasn't been announced yet") && (await text(p)).includes("2025-26"));
+ok("empty current committee message", (await text(p)).includes("New committee coming soon") && (await text(p)).includes("2025-26"));
 
 // ---------- people without an account (migration 020), as the General Secretary (committee.manage, not super admin)
 const toast = async (pp, re, ms = 20000) => { try { await pp.waitForFunction((s) => [...document.querySelectorAll("[data-sonner-toast]")].some((t) => new RegExp(s).test(t.innerText)), { timeout: ms }, re.source); return true; } catch { console.log("   toasts:", await pp.evaluate(() => [...document.querySelectorAll("[data-sonner-toast]")].map((t) => t.innerText).join(" | "))); return false; } };

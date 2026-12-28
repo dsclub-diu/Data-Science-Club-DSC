@@ -25,7 +25,7 @@ export function mailAuthLabel(): string {
   return m === "oauth2" ? "Gmail OAuth2" : m === "password" ? "SMTP password" : "not configured";
 }
 
-type SmtpLikeError = { code?: string; responseCode?: number; response?: string; command?: string; message?: string };
+type SmtpLikeError = { code?: string; responseCode?: number; response?: string; command?: string; message?: string; originalCode?: string; timeoutType?: string };
 
 /**
  * One line with the exact SMTP/OAuth failure (code, server reply) plus a hint
@@ -39,6 +39,21 @@ export function describeSmtpError(e: unknown): string {
   const exact = [...new Set(parts.map(String))].join(" · ");
   const hint = smtpHint(err, message);
   return hint ? `${exact} → ${hint}` : exact;
+}
+
+/**
+ * Did the send fail in a way that leaves open whether the message was accepted?
+ * No: the server answered with an error, or we never got past connecting,
+ * signing in or addressing. Anything else (a timeout or dropped connection, which
+ * nodemailer reports the same way before and after the message was handed over)
+ * counts as unknown.
+ */
+export function smtpOutcomeUnknown(e: unknown): boolean {
+  const err = (e ?? {}) as SmtpLikeError;
+  if ((err.responseCode ?? 0) >= 400) return false;
+  if (["CONNECT_TIMEOUT", "GREETING_TIMEOUT", "UPGRADE_TIMEOUT"].includes(err.timeoutType ?? "")) return false;
+  if (["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH"].includes(err.originalCode ?? "")) return false;
+  return !["EAUTH", "ENOAUTH", "EOAUTH2", "EENVELOPE", "EDNS", "ETLS"].includes(err.code ?? "");
 }
 
 function smtpHint(err: SmtpLikeError, message: string): string | null {

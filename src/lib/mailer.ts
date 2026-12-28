@@ -4,6 +4,7 @@ import nodemailer, { type Transporter } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport";
 
 let transporter: Transporter | null = null;
+let onceTransporter: Transporter | null = null;
 
 const OAUTH_VARS = ["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN"] as const;
 const has = (k: string) => !!process.env[k]?.trim();
@@ -71,6 +72,16 @@ function getTransporter() {
 }
 
 /**
+ * Like getTransporter(), but a message whose connection closes is reported as
+ * failed. By default nodemailer's pool quietly sends it again (up to 5 times),
+ * which can deliver a second copy.
+ */
+function getOnceTransporter() {
+  onceTransporter ??= nodemailer.createTransport({ ...smtpOptions(), pool: true, maxConnections: 1, maxRequeues: 0 });
+  return onceTransporter;
+}
+
+/**
  * Connect and log in without sending anything (with OAuth2 this also gets a
  * fresh access token from Google). Throws the SMTP/OAuth error if that fails.
  */
@@ -96,18 +107,20 @@ export type MailInput = {
   /** Recipients hidden from each other. */
   bcc?: string | string[];
   attachments?: MailAttachment[];
+  /** Never re-send inside the transport: for mail that must not arrive twice. */
+  once?: boolean;
 };
 
 /**
  * Send immediately. Prefer enqueueEmail() (src/lib/email-queue.ts): the queue
  * respects the daily SMTP limit and retries failures.
  */
-export async function sendMail({ to, subject, html, text, replyTo, bcc, attachments }: MailInput) {
+export async function sendMail({ to, subject, html, text, replyTo, bcc, attachments, once }: MailInput) {
   // The shared email header shows the club logo as cid:dsc-logo: attach it inline.
   if (html.includes(`cid:${EMAIL_LOGO_CID}`) && !attachments?.some((a) => a.cid === EMAIL_LOGO_CID)) {
     attachments = [...(attachments ?? []), { filename: "dsc-logo.png", content: EMAIL_LOGO_PNG, contentType: "image/png", cid: EMAIL_LOGO_CID }];
   }
-  return getTransporter().sendMail({
+  return (once ? getOnceTransporter() : getTransporter()).sendMail({
     from: process.env.MAIL_FROM,
     to,
     bcc,

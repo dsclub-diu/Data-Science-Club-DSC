@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Users } from "lucide-react";
 import { CommitteeTree } from "@/components/committee-tree";
 import { getCommittee, getPastTerms } from "@/lib/committee";
 import { cn } from "@/lib/utils";
@@ -19,7 +20,7 @@ export async function CommitteeView({ term }: { term: string | null }) {
         <p className="font-heading text-sm font-medium tracking-widest text-brand-blue uppercase">
           Executive committee{committee.ok && committee.termLabel ? ` · ${committee.termLabel}` : ""}
         </p>
-        <h1 className="mt-2 text-4xl font-bold md:text-5xl">{selected ? `The ${selected} committee` : "Meet the committee"}</h1>
+        <h1 className="mt-2 text-4xl font-bold md:text-5xl">{!selected ? "Meet the committee" : /committee/i.test(selected) ? selected : `The ${selected} committee`}</h1>
         <p className="mx-auto mt-3 max-w-xl text-muted-foreground">
           {selected ? "The students who ran the club that term." : "The students who run the Data Science Club. Tap anyone to learn more."}
         </p>
@@ -40,8 +41,16 @@ export async function CommitteeView({ term }: { term: string | null }) {
 
       {!committee.ok ? (
         <Notice>We couldn&apos;t load the committee right now. Please try again later.</Notice>
+      ) : committee.count === 0 && !selected ? (
+        <section className="glass mx-auto max-w-md rounded-3xl p-10 text-center">
+          <Users className="mx-auto size-10 text-brand-green-ink" aria-hidden />
+          <h2 className="mt-4 text-2xl font-bold">New committee coming soon</h2>
+          <p className="mt-2 text-muted-foreground">
+            The next executive committee will be announced here.{past.length > 0 && " Until then, meet the past committees above."}
+          </p>
+        </section>
       ) : committee.count === 0 ? (
-        <Notice>{selected ? "No one is listed for this term." : "The committee for this term hasn't been announced yet."}</Notice>
+        <Notice>No one is listed for this term.</Notice>
       ) : (
         <section className="glass rounded-3xl px-4 py-10 sm:px-8">
           <CommitteeTree rows={committee.rows} />

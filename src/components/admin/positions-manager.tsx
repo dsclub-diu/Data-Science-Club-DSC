@@ -75,34 +75,36 @@ export function PositionsManager({ positions, grants, permissions, isSuperAdmin 
         </div>
       </section>
 
-      <section className="glass rounded-2xl p-4 sm:p-6" aria-labelledby="grid-heading">
+      <section className="glass @container rounded-2xl p-4 sm:p-6" aria-labelledby="grid-heading">
         <h2 id="grid-heading" className="text-lg font-semibold">Permissions</h2>
         <p className="mt-1 mb-4 text-sm text-muted-foreground">
           {isSuperAdmin ? "Tick a box to grant a permission to everyone currently holding that position." : "Read only. Only super admins can change permissions."}
         </p>
-        <div className="relative overflow-x-auto rounded-xl border border-border/60">
-          <table className="table-fixed text-xs">
-            <thead>
+        <div className="overflow-hidden rounded-xl border border-border/60">
+          {/* Grid from 48rem of space; below that each position is a card with a list of ticks. */}
+          <table className="block w-full text-xs @3xl:table @3xl:table-fixed">
+            <thead className="hidden @3xl:table-header-group">
               <tr className="border-b border-border/60">
-                <th className="sticky left-0 z-10 bg-background/95 px-3 py-2 text-left font-medium">Position</th>
+                <th className="px-3 py-2 text-left align-bottom font-medium">Position</th>
                 {permissions.map((perm) => (
-                  <th key={perm.key} className="relative h-40 w-9 max-w-9 min-w-9 p-0 font-medium" title={perm.description}>
-                    {/* Out of flow so every column stays 36px wide. */}
-                    <span className="absolute bottom-2 left-1/2 origin-bottom-left -rotate-60 whitespace-nowrap">{perm.key}</span>
+                  <th key={perm.key} className="h-44 w-[3.7%] p-0 pb-2 align-bottom font-medium" title={perm.description}>
+                    {/* Upright text, so the last labels don't stick out of the table. */}
+                    <span className="mx-auto block rotate-180 whitespace-nowrap [writing-mode:vertical-rl]">{perm.key}</span>
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody>
+            <tbody className="block @3xl:table-row-group">
               {positions.filter((p) => p.active).map((p) => (
-                <tr key={p.id} className="border-b border-border/40 last:border-0 hover:bg-accent/40">
-                  <th scope="row" className="sticky left-0 z-10 bg-background/95 px-3 py-1.5 text-left font-normal whitespace-nowrap">{p.name}</th>
+                <tr key={p.id} className="grid grid-cols-1 gap-x-4 border-b border-border/40 p-3 last:border-0 hover:bg-accent/40 @sm:grid-cols-2 @3xl:table-row">
+                  <th scope="row" className="col-span-full pb-1 text-left text-sm font-medium break-words @3xl:px-3 @3xl:py-1.5 @3xl:text-xs @3xl:font-normal">{p.name}</th>
                   {permissions.map((perm) => {
                     const on = grants[p.id]?.includes(perm.key) ?? false;
                     return (
-                      <td key={perm.key} className="px-1 text-center">
+                      <td key={perm.key} className="flex items-center gap-2 py-1.5 @3xl:table-cell @3xl:px-0 @3xl:text-center">
                         <Checkbox checked={on} disabled={!isSuperAdmin || pending} aria-label={`${p.name}: ${perm.key}`}
                           onCheckedChange={(v) => run(() => setPositionPermission(p.id, perm.key, !!v))} />
+                        <span className="min-w-0 break-words text-muted-foreground @3xl:hidden" title={perm.description}>{perm.key}</span>
                       </td>
                     );
                   })}

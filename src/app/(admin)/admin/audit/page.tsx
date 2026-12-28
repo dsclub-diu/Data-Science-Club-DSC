@@ -53,7 +53,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ a
   const field = "w-full rounded-lg border border-input bg-background/60 px-3 py-2 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/40";
 
   return (
-    <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8">
+    <main className="mx-auto w-full space-y-6 px-4 py-8">
       <header className="glass rounded-2xl p-6">
         <h1 className="text-3xl font-bold">Audit log</h1>
         <p className="mt-1 text-muted-foreground">Every privileged change, newest first. Entries can&apos;t be edited or deleted. Times are Dhaka time.</p>
@@ -80,21 +80,21 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ a
       {rows.length === 0 ? (
         <p className="glass rounded-2xl p-10 text-center text-muted-foreground">No entries match these filters.</p>
       ) : (
-        <section className="glass overflow-x-auto rounded-2xl">
-          <table className="w-full min-w-[760px] text-sm">
-            <thead className="text-left text-xs text-muted-foreground">
+        <section className="glass @container overflow-hidden rounded-2xl">
+          <table className="block w-full text-sm @3xl:table @3xl:table-fixed">
+            <thead className="hidden text-left text-xs text-muted-foreground @3xl:table-header-group">
               <tr className="border-b border-border/60">
-                <th className="px-4 py-3 font-medium">When</th><th className="px-3 py-3 font-medium">Who</th>
-                <th className="px-3 py-3 font-medium">Action</th><th className="px-3 py-3 font-medium">Details</th>
+                <th className="w-48 px-4 py-3 font-medium">When</th><th className="w-[22%] px-3 py-3 font-medium">Who</th>
+                <th className="w-[22%] px-3 py-3 font-medium">Action</th><th className="px-3 py-3 font-medium">Details</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="block @3xl:table-row-group">
               {rows.map((e) => (
-                <tr key={e.id} className="border-b border-border/40 align-top last:border-0">
-                  <td className="px-4 py-2.5 whitespace-nowrap text-muted-foreground">{formatInstant(e.created_at)}</td>
-                  <td className="px-3 py-2.5">{e.actor_id ? <>{e.actor_name ?? "—"}<br /><span className="text-xs text-muted-foreground">{e.actor_email}</span></> : <span className="text-muted-foreground">System</span>}</td>
-                  <td className="px-3 py-2.5"><code className="rounded bg-muted px-1.5 py-0.5 text-xs">{e.action}</code>{e.target_table && <p className="mt-1 text-xs text-muted-foreground">{e.target_table}</p>}</td>
-                  <td className="max-w-md px-3 py-2.5 text-xs break-words text-muted-foreground">{summary(e)}</td>
+                <tr key={e.id} className="block space-y-1.5 border-b border-border/40 p-4 align-top last:border-0 @3xl:table-row">
+                  <td className="block text-muted-foreground @3xl:table-cell @3xl:px-4 @3xl:py-2.5">{formatInstant(e.created_at)}</td>
+                  <td className="block break-words @3xl:table-cell @3xl:px-3 @3xl:py-2.5">{e.actor_id ? <>{e.actor_name ?? "—"}<br /><span className="text-xs text-muted-foreground">{e.actor_email}</span></> : <span className="text-muted-foreground">System</span>}</td>
+                  <td className="block break-words @3xl:table-cell @3xl:px-3 @3xl:py-2.5"><code className="rounded bg-muted px-1.5 py-0.5 text-xs">{e.action}</code>{e.target_table && <p className="mt-1 text-xs text-muted-foreground">{e.target_table}</p>}</td>
+                  <td className="block text-xs break-words text-muted-foreground @3xl:table-cell @3xl:px-3 @3xl:py-2.5">{summary(e)}</td>
                 </tr>
               ))}
             </tbody>

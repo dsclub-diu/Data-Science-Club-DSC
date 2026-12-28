@@ -86,7 +86,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
   }
 
   return (
-    <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8">
+    <main className="mx-auto w-full space-y-6 px-4 py-8">
       <header className="glass rounded-2xl p-6">
         <h1 className="text-3xl font-bold">Content</h1>
         <p className="mt-1 text-muted-foreground">Events, gallery and the home page. Changes show on the public site straight away.</p>

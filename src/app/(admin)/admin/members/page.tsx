@@ -57,7 +57,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const exportHref = `/admin/members/export?${new URLSearchParams({ ...(status ? { status } : {}), ...(q ? { q } : {}) })}`;
 
   return (
-    <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8">
+    <main className="mx-auto w-full space-y-6 px-4 py-8">
       <header className="glass flex flex-wrap items-end justify-between gap-4 rounded-2xl p-6">
         <div>
           <h1 className="text-3xl font-bold">Members</h1>
@@ -75,9 +75,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         <p className="glass rounded-2xl p-8 text-center text-muted-foreground">You need the members.view permission to list members. You can still export from the button above.</p>
       ) : (
         <>
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <nav aria-label="Status" className="relative overflow-x-auto">
-              <ul className="glass flex w-max gap-1 rounded-xl p-1">
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+            <nav aria-label="Status">
+              <ul className="glass flex w-fit flex-wrap gap-1 rounded-xl p-1">
                 {TABS.map(([k, label]) => {
                   const active = k === "committee" ? role === "committee" : (k === "all" ? null : k) === status && !role;
                   const n = k === "all" ? MEMBER_STATUSES.reduce((a, st) => a + (counts[st] ?? 0), 0) : counts[k] ?? 0;

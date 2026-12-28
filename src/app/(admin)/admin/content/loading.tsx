@@ -1,5 +1,5 @@
 import { PageSkeleton } from "@/components/page-skeleton";
 
 export default function Loading() {
-  return <PageSkeleton width="max-w-6xl" />;
+  return <PageSkeleton width="max-w-none" />;
 }
