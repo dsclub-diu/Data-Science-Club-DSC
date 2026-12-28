@@ -43,7 +43,9 @@ export const applicationSchema = z.object({
 });
 
 /** The fixed fields an admin can correct after approval (admin_update_member). */
-export const memberDetailsSchema = applicationSchema.pick({ student_id: true, department: true, batch: true, expected_graduation: true });
+export const memberDetailsSchema = applicationSchema.pick({ student_id: true, department: true, batch: true, expected_graduation: true })
+  // Empty = still unknown (imported members); the database refuses it for anyone who has a date.
+  .extend({ expected_graduation: z.union([z.literal(""), applicationSchema.shape.expected_graduation]) });
 export type MemberDetailsInput = z.input<typeof memberDetailsSchema>;
 
 /** What the form holds (before transforms). */

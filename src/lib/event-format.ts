@@ -58,7 +58,8 @@ export function formatInstant(iso: string) {
 
 const monthYear = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "long", year: "numeric" });
 /** "2027-06-01" -> "June 2027". */
-export function formatMonthYear(isoDate: string) {
+export function formatMonthYear(isoDate: string | null | undefined) {
+  if (!isoDate) return "—"; // imported members may have no graduation date (migration 031)
   return monthYear.format(new Date(`${isoDate.slice(0, 10)}T00:00:00Z`));
 }
 

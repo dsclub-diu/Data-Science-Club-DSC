@@ -21,9 +21,9 @@ import { cn } from "@/lib/utils";
 
 export type DirectoryRow = {
   id: string; full_name: string | null; email: string | null; photo_url: string | null; member_code: string | null;
-  student_id: string; department: string; batch: string; expected_graduation: string; phone: string | null;
+  student_id: string; department: string; batch: string; expected_graduation: string | null; phone: string | null;
   university_email: string; status: string; suspension_reason: string | null; rejection_reason: string | null;
-  fee_amount: number; bkash_trxid: string; approved_at: string | null; created_at: string; card_generated_at: string | null;
+  fee_amount: number | null; bkash_trxid: string | null; approved_at: string | null; created_at: string; card_generated_at: string | null;
   position_name: string | null; position_tier: number | null; past_ec: boolean; is_super_admin: boolean; total: number;
 };
 
@@ -220,7 +220,8 @@ export function MemberTable({ rows, canEdit, canExport, roleSort }: {
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="ed-grad">Expected graduation</Label>
-                  <Input id="ed-grad" type="month" value={editing.v.expected_graduation} onChange={(e) => setField("expected_graduation", e.target.value)} required />
+                  <Input id="ed-grad" type="month" value={editing.v.expected_graduation} onChange={(e) => setField("expected_graduation", e.target.value)} required={!!editing.row.expected_graduation} aria-describedby={editing.row.expected_graduation ? undefined : "ed-grad-hint"} />
+                  {!editing.row.expected_graduation && <p id="ed-grad-hint" className="text-xs text-muted-foreground">Not known yet. Once set, active/alumni follows this date.</p>}
                 </div>
               </div>
               <DialogFooter>

@@ -1117,6 +1117,82 @@ await throws("member can't upload a card", () => as(mk.m1, () => q(`insert into 
   await q(`delete from members where id = any($1)`, [[pat, ray, quinn]]);
 }
 
+// --- 031: importing members (no form, no payment, no email)
+{
+  const mkUser = async (email, meta = {}) => (await q(`insert into auth.users (email, raw_user_meta_data) values ($1,$2) returning id`, [email, meta]))[0].id;
+  const imp = (id, o = {}) => q(`select public.import_committee_member($1,$2,$3,'SWE',$4,$5,$6,'2025-26','2025-11-27',$7) r`,
+    [id, o.name ?? "Import Test", o.sid, o.batch ?? "39", o.status ?? "alumni", o.pos ? pos[o.pos] : null, o.person ?? null]).then((r) => r[0].r);
+  const row = async (id) => (await q(`select m.*, m.expected_graduation::text grad, p.full_name, p.avatar_url, p.custom_avatar_url, p.google_avatar_url from members m join profiles p on p.id=m.id where m.id=$1`, [id]))[0];
+  const mailBefore = (await q(`select count(*)::int n from email_queue`))[0].n;
+  // What Supabase Auth does when Google is linked to an existing confirmed account at the first sign-in.
+  const googleSignIn = (id, photo) => q(`update auth.users set raw_user_meta_data=$2, last_sign_in_at=now() where id=$1`, [id, { avatar_url: photo, full_name: "Google Name" }]);
+
+  // NEW person with a position
+  const n1 = await mkUser("new031@x.test");
+  await throws("031: clients can't import", () => as(sam, () => imp(n1, { sid: "0242220005340001" })), /permission denied/);
+  const r1 = await imp(n1, { name: "New Person", sid: "0242220005340001", pos: "Joint Secretary" });
+  const m1 = await row(n1);
+  ok("031: new member approved with a code from the sequence", /^DSC-\d{4}-\d{4}$/.test(m1.member_code) && r1.member_code === m1.member_code && !!m1.approved_at && !!m1.verify_code);
+  ok("031: unknown fields stay empty, fee waived", m1.grad === null && m1.phone === null && m1.bkash_trxid === null && m1.fee_amount === null && m1.fee_waived && m1.consented_at === null);
+  ok("031: name set, no photo yet", m1.full_name === "New Person" && m1.avatar_url === null);
+  const auditN = async () => (await q(`select count(*)::int n from audit_log`))[0].n;
+  const a0 = await auditN();
+  ok("031: second import changes nothing", JSON.stringify(await imp(n1, { name: "Other Name", sid: "0242220005340001", pos: "Joint Secretary" })) === "{}" && (await auditN()) === a0);
+  await googleSignIn(n1, "https://lh3.googleusercontent.com/n1");
+  const s1 = await row(n1);
+  ok("031: first Google sign-in brings the photo, keeps the name", s1.avatar_url === "https://lh3.googleusercontent.com/n1" && s1.photo_url === s1.avatar_url && s1.full_name === "New Person");
+  const acc = (await as(n1, () => q(`select my_access() a`)))[0].a;
+  ok("031: alumni with a current position keep its permissions", acc.member_status === "alumni" && acc.on_committee && acc.permissions.includes("members.approve"));
+
+  // UPGRADE: name-only entry with a photo and a past term
+  const person = (await q(`insert into committee_people (full_name, photo_url, department) values ('Site Name','https://x.test/storage/v1/object/public/avatars/committee/a.jpg','SWE') returning id`))[0].id;
+  await q(`insert into committee_terms (committee_person_id, position_id, term_label, start_date, end_date) values ($1,$2,'2025-26','2025-11-27',null), ($1,$3,'2020-21','2020-01-01','2020-12-31')`, [person, pos["Vice President"], pos["Sports Secretary"]]);
+  const n2 = await mkUser("up031@x.test");
+  await imp(n2, { name: "Sheet Name", sid: "221-35-9031", batch: "37", pos: "Research Secretary", person });
+  await googleSignIn(n2, "https://lh3.googleusercontent.com/n2");
+  const m2 = await row(n2);
+  ok("031: upgraded person keeps the site name and photo after Google sign-in", m2.full_name === "Site Name" && m2.avatar_url.endsWith("/avatars/committee/a.jpg") && m2.google_avatar_url.endsWith("/n2"));
+  const t2 = await q(`select p.name, t.term_label from committee_terms t join positions p on p.id=t.position_id where t.member_id=$1 order by t.start_date`, [n2]);
+  ok("031: past term untouched, current position changed", JSON.stringify(t2) === JSON.stringify([{ name: "Sports Secretary", term_label: "2020-21" }, { name: "Research Secretary", term_label: "2025-26" }]));
+  ok("031: name-only entry gone, once in the tree", (await q(`select 1 from committee_people where id=$1`, [person])).length === 0 && (await q(`select * from current_committee()`)).filter((x) => x.full_name === "Site Name").length === 1);
+
+  // EXISTING: only position + status
+  const n3 = await mkUser("old031@x.test", { avatar_url: "https://lh3.googleusercontent.com/n3", full_name: "Old Name" });
+  await q(`insert into members (id, student_id, department, batch, expected_graduation, university_email, bkash_number, bkash_trxid, fee_amount, status, member_code) values ($1,'221-15-9032','CSE','61','2099-01-01','o@x.test','01712345678','OLDIMP0311',205,'active','DSC-2025-9031')`, [n3]);
+  await q(`insert into committee_terms (member_id, position_id, term_label, start_date) values ($1,$2,'2025-26','2025-11-27')`, [n3, pos["Cultural Secretary"]]);
+  await imp(n3, { name: "Sheet", sid: "999-99-999", batch: "39", pos: "Sports Secretary" });
+  const m3x = await row(n3);
+  ok("031: existing member keeps code, ID, name, payment", m3x.member_code === "DSC-2025-9031" && m3x.student_id === "221-15-9032" && m3x.full_name === "Old Name" && m3x.bkash_trxid === "OLDIMP0311" && !m3x.fee_waived);
+  ok("031: ...and gets the new status, fixed because the date disagrees", m3x.status === "alumni" && m3x.manual_status === "alumni" && m3x.grad === "2099-01-01");
+
+  // Title only: same position as someone with full access, none of its permissions
+  const n5 = await mkUser("title031@x.test"), n6 = await mkUser("full031@x.test");
+  await q(`select public.import_committee_member($1,'Title Only','242310005349031','SWE','40','alumni',$2,'2025-26','2025-11-27',null,true)`, [n5, pos["Development Secretary"]]);
+  await imp(n6, { sid: "232-35-9036", batch: "41", status: "active", pos: "Development Secretary" });
+  const acc5 = (await as(n5, () => q(`select my_access() a, has_permission('resources.post') h`)))[0], acc6 = (await as(n6, () => q(`select my_access() a, has_permission('resources.post') h`)))[0];
+  ok("031: title-only holder is on the committee without permissions", acc5.a.on_committee && acc5.a.permissions.length === 0 && !acc5.h);
+  ok("031: another holder of the same position keeps them", acc6.a.permissions.includes("resources.post") && acc6.h);
+
+  // Regular member, active, no position
+  const n4 = await mkUser("reg031@x.test");
+  await imp(n4, { sid: "232-35-9031", batch: "41", status: "active" });
+  ok("031: regular member has no term", (await q(`select 1 from committee_terms where member_id=$1`, [n4])).length === 0);
+
+  await q(`select refresh_alumni_status()`);
+  ok("031: the nightly job leaves imported members alone", (await row(n1)).status === "alumni" && (await row(n3)).status === "alumni" && (await row(n4)).status === "active");
+  await as(c, () => q(`select suspend_member($1,'test reason')`, [n1]));
+  ok("031: unsuspending restores alumni", (await as(c, () => q(`select unsuspend_member($1) s`, [n1])))[0].s === "alumni");
+  const upd = (id, sid, grad) => as(c, () => q(`select admin_update_member($1,$2,'SWE','41',$3) s`, [id, sid, grad])).then((r) => r[0].s);
+  ok("031: details can be edited without a graduation month", (await upd(n4, "232-35-9033", null)) === "active" && (await row(n4)).student_id === "232-35-9033");
+  await throws("031: a known graduation month can't be emptied", () => as(c, () => q(`select admin_update_member($1,'221-15-9032','CSE','61',null)`, [n3])), /required/);
+  ok("031: entering a date hands the status back to it", (await upd(n4, "232-35-9033", "2020-01-01")) === "alumni" && (await row(n4)).manual_status === null);
+
+  const app = await mkUser("app031@x.test");
+  await throws("031: applicants still need payment details", () => as(app, () => q(`insert into members (student_id, department, batch, expected_graduation, university_email) values ('221-15-9034','CSE','61','2028-01-01','a@x.test')`)), /members_payment_or_waived/);
+  await throws("031: applicants can't waive the fee", () => as(app, () => q(`insert into members (student_id, department, batch, expected_graduation, university_email, fee_waived) values ('221-15-9034','CSE','61','2028-01-01','a@x.test',true)`)), /permission denied/);
+  ok("031: no email queued", (await q(`select count(*)::int n from email_queue`))[0].n === mailBefore);
+}
+
 // --- Inactive position grants nothing
 await q(`update positions set active=false where name='Treasurer'`);
 ok("inactive position grants nothing", !(await has(d, "members.export")));

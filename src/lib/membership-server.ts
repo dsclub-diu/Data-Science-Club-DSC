@@ -17,7 +17,8 @@ export type Member = {
   student_id: string;
   department: string;
   batch: string;
-  expected_graduation: string;
+  /** NULL for imported members without a known date (migration 031). */
+  expected_graduation: string | null;
   phone: string | null;
   university_email: string;
   github_linkedin: string | null;
@@ -26,9 +27,10 @@ export type Member = {
   status: MemberStatus;
   rejection_reason: string | null;
   suspension_reason: string | null;
-  bkash_number: string;
-  bkash_trxid: string;
-  fee_amount: number;
+  /** NULL when the fee was waived (imported members, migration 031). */
+  bkash_number: string | null;
+  bkash_trxid: string | null;
+  fee_amount: number | null;
   payment_verified_at: string | null;
   verify_code: string;
   approved_at: string | null;

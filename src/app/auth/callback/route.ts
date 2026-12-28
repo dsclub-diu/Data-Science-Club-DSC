@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { safeNextPath } from "@/lib/permissions";
+import { isCardHolder, parseAccess, safeNextPath } from "@/lib/permissions";
 import { LAST_ACTIVE_COOKIE } from "@/lib/session-policy";
 import { IDLE_SETTING_COOKIE, idleCookieOptions, signIdleSetting } from "@/lib/idle-cookie";
 import { getSiteSettings } from "@/lib/membership-server";
@@ -10,7 +10,7 @@ import { getSiteSettings } from "@/lib/membership-server";
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
-  const next = safeNextPath(searchParams.get("next"));
+  let next = safeNextPath(searchParams.get("next"));
 
   if (code) {
     const supabase = await createClient();
@@ -23,6 +23,11 @@ export async function GET(request: Request) {
       // The idle limit for middleware (signed; no database call there).
       const signed = await signIdleSetting((await getSiteSettings()).idle_timeout_minutes);
       if (signed) (await cookies()).set(IDLE_SETTING_COOKIE, signed, idleCookieOptions);
+      // Members signing in from the home or join page go straight to their dashboard.
+      if (next === "/" || next === "/join") {
+        const { data: access } = await supabase.rpc("my_access");
+        if (isCardHolder(parseAccess(access))) next = "/dashboard";
+      }
       // Behind a proxy/load balancer (e.g. Vercel) the public host differs.
       const forwardedHost = request.headers.get("x-forwarded-host");
       const isLocal = process.env.NODE_ENV === "development";

@@ -308,6 +308,7 @@ const authUser = async (sub) => {
 };
 
 let oauthMode = "ok", oauthCalls = 0;
+let google = { email: "nobody@x.test", name: "Nobody", photo: null };
 http.createServer(async (req, res) => {
   // CORS like Supabase: browser clients call Storage/REST directly.
   res.setHeader("access-control-allow-origin", req.headers.origin ?? "*");
@@ -344,6 +345,28 @@ http.createServer(async (req, res) => {
       if (w.role !== "authenticated") return json(401, { msg: "no session" });
       const user = await serial(() => authUser(w.sub));
       return user ? json(200, user) : json(401, { msg: "no user" });
+    }
+    // Google sign-in: /authorize "signs in" the person set with POST /__google and returns to the app with a code.
+    if (u.pathname === "/__google") { google = JSON.parse((await readBody(req)).toString()); return json(200, google); }
+    if (u.pathname === "/auth/v1/authorize") {
+      const back = new URL(u.searchParams.get("redirect_to")); back.searchParams.set("code", "google-code");
+      res.writeHead(302, { location: back.href }); return res.end();
+    }
+    // Like Supabase Auth: a verified Google email that matches a confirmed account signs in to that account.
+    if (u.pathname === "/auth/v1/token" && u.searchParams.get("grant_type") === "pkce") {
+      const user = await serial(async () => {
+        const meta = { full_name: google.name, avatar_url: google.photo };
+        const found = (await db.query(`update auth.users set raw_user_meta_data = raw_user_meta_data || $2, last_sign_in_at = now() where lower(email) = lower($1) returning id`, [google.email, meta])).rows[0];
+        const row = found ?? (await db.query(`insert into auth.users (email, raw_user_meta_data, last_sign_in_at) values ($1, $2, now()) returning id`, [google.email, meta])).rows[0];
+        return authUser(row.id);
+      });
+      return json(200, { access_token: jwt(user.id), refresh_token: `r-${user.id}`, token_type: "bearer", expires_in: 86400, expires_at: Math.floor(Date.now() / 1000) + 86400, user });
+    }
+    if (u.pathname === "/auth/v1/admin/users") {
+      if (who(req).role !== "service_role") return json(403, { msg: "not admin" });
+      if (req.method === "GET") return json(200, { users: await serial(users), aud: "authenticated" });
+      const { email } = JSON.parse((await readBody(req)).toString());
+      return json(200, await serial(async () => authUser((await db.query(`insert into auth.users (email) values ($1) returning id`, [email])).rows[0].id)));
     }
     if (u.pathname.startsWith("/auth/v1/logout")) { res.writeHead(204); return res.end(); }
     if (u.pathname.startsWith("/rest/v1/")) return await rest(req, res, u, json);

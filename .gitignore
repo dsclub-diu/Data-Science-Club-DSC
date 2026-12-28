@@ -49,3 +49,7 @@ next-env.d.ts
 !.env.example
 
 reference/
+
+# committee import: personal data and backups
+/scripts/import-committee/*.local.json
+/backups/

@@ -43,7 +43,7 @@ async function loadSource(memberId: string): Promise<Source | null> {
     batch: m.batch as string,
     positions: positionLabels(positions, m.status as string),
     status: m.status as "active" | "alumni",
-    validUntil: formatMonthYear(m.expected_graduation as string),
+    validUntil: m.expected_graduation ? formatMonthYear(m.expected_graduation as string) : null,
     verifyUrl: verifyUrl(m.verify_code as string),
     verifyCode: m.verify_code as string,
   };

@@ -12,7 +12,7 @@ export type VerifiedMember = {
   department: string;
   batch: string;
   status: "active" | "alumni" | "suspended";
-  expected_graduation: string;
+  expected_graduation: string | null;
   email: string | null;
   phone: string | null;
   positions: string[];
@@ -80,7 +80,7 @@ export async function verifyCode(raw: string): Promise<VerifyResult> {
         department: m.department as string,
         batch: m.batch as string,
         status,
-        expected_graduation: m.expected_graduation as string,
+        expected_graduation: m.expected_graduation as string | null,
         email: p?.show_email ? ((p.email as string | null) ?? null) : null,
         phone: p?.show_phone ? ((p.phone as string | null) ?? null) : null,
         positions: status === "suspended" ? [] : positionLabels(positions, status),

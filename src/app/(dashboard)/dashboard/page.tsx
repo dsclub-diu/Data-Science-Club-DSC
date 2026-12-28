@@ -51,7 +51,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
           </div>
         ) : (
           <div className="mt-5 space-y-6">
-            <StatusTimeline submittedAt={member.created_at} verifiedAt={member.payment_verified_at} approvedAt={member.approved_at} />
+            {/* Imported members never applied or paid, so there are no steps to show. */}
+            {member.bkash_trxid && <StatusTimeline submittedAt={member.created_at} verifiedAt={member.payment_verified_at} approvedAt={member.approved_at} />}
             {member.status === "pending" ? (
               <p className="text-sm text-muted-foreground">
                 The committee checks TrxID <span className="font-mono">{member.bkash_trxid}</span> (৳{member.fee_amount}) against
@@ -62,8 +63,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
                 <div>
                   <p className="font-mono text-lg font-semibold">{member.member_code}</p>
                   <p className="text-sm text-muted-foreground">
-                    {member.status === "alumni" ? "Alumni" : "Active member"} · {member.department}, batch {member.batch} · graduating{" "}
-                    {formatMonthYear(member.expected_graduation)}
+                    {member.status === "alumni" ? "Alumni" : "Active member"} · {member.department}, batch {member.batch}
+                    {member.expected_graduation && <> · graduating {formatMonthYear(member.expected_graduation)}</>}
                   </p>
                 </div>
                 <Button asChild><Link href="/dashboard/id-card"><IdCard aria-hidden /> View ID card</Link></Button>

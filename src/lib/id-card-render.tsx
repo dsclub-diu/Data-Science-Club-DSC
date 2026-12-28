@@ -12,7 +12,7 @@ export type CardData = {
   /** Current committee positions, else ["Member"] / ["Alumni"] (positionLabels, card-positions.ts). */
   positions: string[];
   status: "active" | "alumni";
-  validUntil: string; // "June 2028"
+  validUntil: string | null; // "June 2028"; null = no graduation date, line left out
   verifyUrl: string;
   verifyCode: string;
 };
@@ -169,9 +169,11 @@ async function draw(d: CardData, qr: string, photo: string | null): Promise<Buff
         </div>
 
         {/* Valid until */}
-        <div style={abs({ left: 44, bottom: 118, fontSize: 16, color: "rgba(255,255,255,0.9)" })}>
-          Valid until&nbsp;<span style={{ fontWeight: 700, color: "#FFFFFF" }}>{d.validUntil}</span>
-        </div>
+        {d.validUntil && (
+          <div style={abs({ left: 44, bottom: 118, fontSize: 16, color: "rgba(255,255,255,0.9)" })}>
+            Valid until&nbsp;<span style={{ fontWeight: 700, color: "#FFFFFF" }}>{d.validUntil}</span>
+          </div>
+        )}
 
         {/* QR + verify code */}
         <div style={abs({ right: 44, top: 196, flexDirection: "column", alignItems: "center" })}>

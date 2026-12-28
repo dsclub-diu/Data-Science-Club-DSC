@@ -123,7 +123,7 @@ export async function editMemberDetails(id: string, input: MemberDetailsInput): 
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("admin_update_member", {
     p_member_id: id, p_student_id: p.data.student_id, p_department: p.data.department,
-    p_batch: p.data.batch, p_graduation_date: monthToDate(p.data.expected_graduation),
+    p_batch: p.data.batch, p_graduation_date: p.data.expected_graduation ? monthToDate(p.data.expected_graduation) : null,
   });
   if (error) return { ok: false, message: error.code === "23505" ? "That student ID belongs to another member." : friendlyDbError(error) };
   if (data === "active" || data === "alumni") {

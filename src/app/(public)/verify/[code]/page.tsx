@@ -94,7 +94,7 @@ function CardView({ m }: { m: VerifiedMember }) {
       <dl className="relative mt-6 grid grid-cols-2 gap-3 text-sm">
         <Item label="Department" value={m.department} />
         <Item label="Batch" value={m.batch} />
-        <Item label="Valid until" value={formatMonthYear(m.expected_graduation)} icon={GraduationCap} />
+        {m.expected_graduation && <Item label="Valid until" value={formatMonthYear(m.expected_graduation)} icon={GraduationCap} />}
         <Item label="Status" value={s.label} />
       </dl>
       {(m.email || m.phone) && (
