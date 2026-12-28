@@ -253,6 +253,10 @@ async function apply(plan, s) {
     }
     if (done.length) changed++;
     console.log(`${r.p.name}: ${done.join(", ") || "no change"}`);
+    if (failed) {
+      console.error(`\nStopped at the first error. Not reached: ${plan.rows.slice(plan.rows.indexOf(r) + 1).map((x) => x.p.name).join(", ") || "nobody"}`);
+      return false;
+    }
   }
   console.log(`\n${changed} changed, ${plan.rows.length - changed} unchanged, ${failed} failed`);
   return failed === 0;
@@ -340,8 +344,8 @@ async function main() {
     console.error(`\n${blocked} blocked: nothing was written.`);
     return false;
   }
-  const applied = await apply(plan, state);
-  return (await verify(people)) && applied;
+  if (!(await apply(plan, state))) return false;
+  return verify(people);
 }
 // exitCode, not exit(): open connections close cleanly first (Node aborts on Windows otherwise).
 process.exitCode = (await main()) ? 0 : 1;
